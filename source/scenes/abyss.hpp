@@ -71,6 +71,23 @@ vec3 omniLight(vec3 p) {
     for(int i=0;i<count;++i) {vec3 l; s+=glowAt(i,p,l);}
     return s;
 }
+// The three together, for surfaces that need them all.
+void livingLight(vec3 p,vec3 n,vec3 v,float r,out vec3 diffuse,out vec3 all,out vec3 gloss) {
+    diffuse=all=gloss=vec3(0.);
+    float a=max(r*r,.02), a2=a*a;
+    int count=int(lightInfo.x);
+    for(int i=0;i<count;++i) {
+        vec3 l;
+        vec3 e=glowAt(i,p,l);
+        if(e.b<=0.) continue;
+        float ndl=dot(n,l);
+        all+=e;
+        diffuse+=e*max(ndl*.85+.15,0.);
+        if(ndl<=0. || r>.8) continue;
+        float nh=max(dot(n,normalize(l+v)),0.);
+        gloss+=e*min(a2/(PI*sq(nh*nh*(a2-1.)+1.)),80.)*ndl*.25;
+    }
+}
 vec3 extraSpecular(vec3 p,vec3 n,vec3 v,float r) {
     vec3 s=vec3(0.);
     float a=max(r*r,.02), a2=a*a;
@@ -98,12 +115,12 @@ void main() {
 // Light scattered towards the eye by the water around each glowing source,
 // integrated analytically along the view ray up to the first surface.
 constexpr auto glowFS=R"glsl(
-uniform sampler2D depthTex;
+uniform sampler2DMS depthTex;
 in vec2 uv;
 out vec4 pixel;
 void main() {
     vec3 d=viewRay(uv*2.-1.);
-    float z=texture(depthTex,uv).r;
+    float z=texelFetch(depthTex,ivec2(uv*textureSize(depthTex)),0).r;
     float n=clipInfo.x, f=clipInfo.y;
     float lin=2.*n*f/(f+n-(z*2.-1.)*(f-n));
     float dist=z>=1.?f:lin/max(dot(d,camFwd.xyz),.05);
@@ -243,15 +260,25 @@ void main() {
         float node=smoothstep(.06,.03,abs(fract(vParam.y*vColor.r*14.)-.5)-.38);
         albedo=mix(vec3(.88,.86,.8),vec3(.08,.06,.05),node);
         rough=.35; spec=.05;
+    } else if(m==8) {
+        // Whale bone: pitted, stained at the seams, furred with pale bacteria.
+        vec4 a=texture(noiseTex,vWorld*1.7), b=texture(noiseTex,vWorld*5.3+.2);
+        albedo=mix(vec3(.50,.47,.38),vec3(.74,.71,.62),a.r)*(.72+.4*b.g);
+        albedo=mix(albedo,vec3(.20,.15,.09),smoothstep(.55,.75,a.g)*.6);
+        albedo=mix(albedo,vec3(.86,.86,.80),smoothstep(.55,.75,a.b)*smoothstep(.0,.7,n.y)*.7);
+        n=normalize(n+(b.rgb-.5)*.45);
+        rough=.6;
     }
     if(dot(n,v)<0. && m>=2) n=-n;
     vec3 L=sunDir.xyz;
     float ndl=dot(n,L);
-    vec3 light=sunLight(vWorld)*max(ndl,0.)+ambientLight(n,vWorld)+extraLight(vWorld,n);
+    vec3 diffuse,all,gloss;
+    livingLight(vWorld,n,v,rough,diffuse,all,gloss);
+    vec3 light=sunLight(vWorld)*max(ndl,0.)+ambientLight(n,vWorld)+diffuse;
     vec3 col=albedo*light;
-    if(trans>0.) col+=albedo*trans*(omniLight(vWorld)*.35+sunLight(vWorld)*max(-ndl,0.)*.5);
+    if(trans>0.) col+=albedo*trans*(all*.35+sunLight(vWorld)*max(-ndl,0.)*.5);
     float fr=spec+(1.-spec)*pow(1.-max(dot(n,v),0.),5.);
-    col+=extraSpecular(vWorld,n,v,rough)*fr*4.;
+    col+=gloss*fr*4.;
     col+=envRadiance(reflect(-v,n),vWorld)*fr*(1.-rough);
     fragColor=vec4(fog(col,vWorld),alpha);
 }
@@ -542,6 +569,8 @@ struct Seabed: PropMesh {
     Random rnd{4242};
     std::vector<Rock> rocks;
     static bool cameraZone(float x,float z) {return fabsf(x)<4.5f && z<.5f;}
+    // Kept clear for the whale fall.
+    static bool whale(float x,float z) {return fabsf(x-.2f)<4.3f && fabsf(z-6.f)<1.6f;}
     float top(float x,float z) const {
         float y=seabed(x,z);
         for(auto& b:rocks) {
@@ -575,13 +604,74 @@ struct Seabed: PropMesh {
         pile({-6.5f,0,9},7,2.2f,1.5f);
         pile({7,0,13},6,2.4f,1.8f);
         pile({-1,0,19},5,3.f,2.2f);
+        pile({-3.4f,0,3.6f},4,.7f,.62f);
+        pile({3.7f,0,4.2f},4,.8f,.7f);
         for(int k=0;k<40;++k) {
             float x=rnd(-16,16), z=rnd(1,22);
-            if(cameraZone(x,z)) continue;
+            if(cameraZone(x,z) || whale(x,z)) continue;
             float r=rnd(.08f,.35f);
             V c={x,seabed(x,z)-r*.3f,z};
             boulder(c,{r,r*.7f,r*.9f},{1,1,1},1,rnd,7,.8f,5);
         }
+    }
+    // The skeleton of a whale that sank long ago. The ribs still stand, an open
+    // cage that fish swim through.
+    struct Rod {V a,b; float r;};
+    std::vector<Rod> bones;
+    void whaleFall(V at,float yaw) {
+        V f={cosf(yaw),0,sinf(yaw)}, side={-sinf(yaw),0,cosf(yaw)};
+        const V color={1,1,1};
+        auto ground=[&](V p) {return V{p.x,seabed(p.x,p.z),p.z};};
+        auto rod=[&](V a,V ctrl,V b,float r0,float r1,int rows,int sides) {
+            tube(a,ctrl,b,[r0,r1](float t) {return lerpf(r0,r1,t)*(1+.12f*sinf(t*9));},rows,sides,color,8);
+            V was=a;
+            for(int i=1;i<=5;++i) {
+                float t=i/5.f;
+                V p=a*((1-t)*(1-t))+ctrl*(2*t*(1-t))+b*(t*t);
+                bones.push_back({was,p,std::max(r0,.04f)});
+                was=p;
+            }
+        };
+        // The backbone runs from the skull, over the ribs, down to the silt.
+        auto spine=[&](float u) {
+            V p=ground(at+f*(2.2f-5.4f*u)+side*(.35f*sinf(u*4)));
+            p.y+=1.12f*(1-ease((u-.42f)/.5f))*(.82f+.18f*sinf(u*7+1))+.05f;
+            return p;
+        };
+        V before=spine(0);
+        for(int k=0;k<30;++k) {
+            float u=k/29.f, r=lerpf(.15f,.055f,ease((u-.2f)/.8f));
+            V p=spine(u);
+            boulder(p,{r*.62f,r,r},color,8,rnd,6,.7f);
+            tube(p,p+V{0,r*1.3f,0}-f*(r*.5f),p+V{0,r*2.4f,0}-f*(r*1.4f),[r](float t) {return r*.22f*(1-.6f*t);},4,5,color,8);
+            if(k) bones.push_back({before,p,r});
+            before=p;
+        }
+        for(int k=0;k<11;++k) for(float sd:{-1.f,1.f}) {
+            float u=.07f+.036f*k;
+            if(rnd()<.13f) continue; // a few have fallen
+            V p=spine(u);
+            float w=(.55f+.55f*sinf(pi*(.18f+.075f*k)))*rnd(.92f,1.08f);
+            V foot=ground(p+side*(sd*w*.92f)-f*rnd(.05f,.3f));
+            foot.y+=rnd()<.3f?rnd(.15f,.4f):-.04f; // some are broken short
+            rod(p+side*(sd*.08f),p+side*(sd*w*1.45f)+V{0,.10f,0},foot,.052f,.03f,14,7);
+        }
+        for(int k=0;k<3;++k) {
+            V p=ground(at+f*rnd(-1.5f,1.5f)+side*(rnd()<.5f?-1.7f:1.7f));
+            V d=unit(f*rnd(-1,1)+side*rnd(-1,1));
+            rod(p+V{0,.03f,0},p+d*.45f+cross(d,{0,1,0})*.3f+V{0,.05f,0},p+d*.9f+V{0,.02f,0},.045f,.025f,10,6);
+        }
+        // Skull and the long arches of the lower jaw.
+        V head=ground(at+f*3.f); head.y+=.34f;
+        boulder(head,{.62f,.40f,.52f},color,8,rnd,16,.8f,5);
+        V beak=ground(at+f*4.1f); beak.y+=.17f;
+        rod(head+f*.3f+V{0,.05f,0},mix(head,beak,.6f)+V{0,.16f,0},beak,.26f,.07f,14,9);
+        for(float sd:{-1.f,1.f}) {
+            V a=ground(at+f*2.75f+side*(sd*.62f)), b=ground(at+f*4.4f+side*(sd*.12f));
+            a.y+=.1f; b.y+=.07f;
+            rod(a,mix(a,b,.5f)+side*(sd*.42f)+V{0,.1f,0},b,.085f,.05f,16,8);
+        }
+        rocks.push_back({head,.55f});
     }
     void glassSponge(V base,float h,float r) {
         int rows=26, cols=30;
@@ -784,34 +874,24 @@ struct Jelly {
     float size=.14f, phase=0, rate=.5f, glow=.5f, seed=0, pulse=0;
 };
 
-struct Drifter {
-    Swimmer s;
-    V home, range;
-    float speed=.08f, pause=.3f;
-    double next=0;
-    bool hover=false;
-    float flash=0;
-};
-
 class Scene {
-    int W,H;
     Pipeline pipe;
     FrameUniforms frame;
     FishKit kit;
     Camera cam;
-    Shader background,glow,snow,floorShader,jellyShader;
+    Shader background,glow,snow,floorShader,floorDepth,jellyShader;
     GLuint floorVAO=0,jellyVAO=0,lightUBO=0;
-    Batch floorAll, jellyKinds[3];
+    Batch solid,delicate,jellyKinds[3];
     LightBlock lights{};
-    std::vector<Rock> rocks;
-    std::vector<Drifter> anglers,vipers,hatchets;
-    std::vector<Swimmer> lantern;
+    World world;
+    std::vector<Explorer> anglers,vipers;
+    std::vector<double> hungry;     // when each viperfish may strike again
+    Shoal lantern,hatchets;
     std::vector<float> lanternFlash;
     std::vector<Jelly> jellies;
     V escaOffset[2];
     double simulated=0,previous=0;
     float night=0,target=0;
-    V camPos{0,1.9f,-2};
     static constexpr float step=1.f/60;
     int lightCount=0;
     void addLight(V p,float core,V color,float reach) {
@@ -821,67 +901,72 @@ class Scene {
         lights.color[n][0]=color.x; lights.color[n][1]=color.y; lights.color[n][2]=color.z; lights.color[n][3]=reach;
         ++n;
     }
-    V avoid(const Swimmer& s,float clearance) const {
-        V f{};
-        float c=s.p.y-seabed(s.p.x,s.p.z)-s.size*.5f;
-        if(c<clearance) f.y+=(clearance-c)*2;
-        for(auto& b:rocks) {
-            V d=s.p-b.c; float l=length(d), m=b.r*1.05f+s.size*.6f+.2f;
-            if(l<m) f=f+d*((m-l)*2.f/std::max(l,.01f));
-        }
-        V c2=s.p-camPos; float l=length(c2), r=1.2f+s.size;
-        if(l<r) f=f+c2*((r-l)*2/std::max(l,.01f));
-        return f;
-    }
-    void wander(Drifter& r,std::vector<Drifter>& group,double t,float dt,float clearance) {
-        Swimmer& s=r.s;
-        if(t>r.next || length(s.goal-s.p)<s.size*1.5f) {
-            Random rnd(unsigned(t*1000)+unsigned(s.seed*1e6f));
-            s.goal=r.home+V{rnd(-1,1)*r.range.x,rnd(-1,1)*r.range.y,rnd(-1,1)*r.range.z};
-            r.hover=rnd()<r.pause;
-            r.next=t+rnd(6,16);
-        }
-        V to=s.goal-s.p;
-        float d=length(to);
-        float sp=r.hover?r.speed*.15f:r.speed*std::min(1.f,d/1.5f+.3f);
-        V desired=to*(sp/std::max(d,.01f))+avoid(s,clearance);
-        for(auto& o:group) if(&o!=&r) {
-            V e=s.p-o.s.p; float l=length(e), m=(s.size+o.s.size)*1.2f;
-            if(l<m) desired=desired+e*((m-l)*1.5f/std::max(l,.01f));
-        }
-        s.steer(desired,dt); s.move(dt); s.animate(dt);
-    }
-    void school(float dt,double t) {
+    static void place(double t,Camera& c) {
         float ft=float(t);
-        V centre={1.f+2.5f*sinf(ft*.011f),2.8f+.5f*sinf(ft*.017f),7.5f+2*sinf(ft*.008f)};
-        V radius={4.f,1.2f,2.5f};
-        for(size_t i=0;i<lantern.size();++i) {
-            Swimmer& s=lantern[i];
-            V sep{},ali{},coh{}; int n=0;
-            for(size_t j=0;j<lantern.size();++j) if(j!=i) {
-                V d=s.p-lantern[j].p; float d2=dot(d,d);
-                if(d2>.8f) continue;
-                ++n; ali=ali+lantern[j].v; coh=coh+lantern[j].p;
-                float m=s.size*2.5f;
-                if(d2<m*m) sep=sep+d*((m*m-d2)/(d2+.005f));
-            }
-            V desired=s.v;
-            if(n) desired=desired+(ali*(1.f/n)-s.v)*.4f+(coh*(1.f/n)-s.p)*.2f;
-            desired=desired+sep*.6f;
-            V rel=s.p-centre;
-            float out=length(V{rel.x/radius.x,rel.y/radius.y,rel.z/radius.z});
-            if(out>1) desired=desired-rel*((out-1)*.5f/out);
-            desired=desired+V{sinf(ft*.2f+s.seed*9),.3f*sinf(ft*.13f+s.seed*5),cosf(ft*.17f+s.seed*7)}*.04f;
-            desired=desired+avoid(s,.8f);
-            float l=length(desired), speed=.16f;
-            if(l>speed*1.8f) desired=desired*(speed*1.8f/l);
-            if(l<speed*.4f) desired=desired*(speed*.4f/std::max(l,.01f));
-            s.steer(desired,dt); s.move(dt); s.animate(dt);
-            // Photophore flashes.
+        V eye={1.6f*sinf(ft*.017f)+.6f*sinf(ft*.041f),1.5f+.3f*sinf(ft*.023f),-.5f+.8f*sinf(ft*.013f)};
+        float yaw=.2f*sinf(ft*.012f+.5f)+.1f*sinf(ft*.029f);
+        float pitch=-.03f+.04f*sinf(ft*.02f);
+        c.look(eye,eye+V{sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)});
+    }
+    V polite(const Swimmer& s,const Camera& c) const {
+        V d=s.p-c.pos; float l=length(d), r=.8f+s.size;
+        return l<r?d*((r-l)*1.2f/std::max(l,.05f)):V{};
+    }
+    void live(Explorer& e,std::vector<Explorer>& group,double t,const Camera& c,V urge,float reachOut) {
+        Swimmer& s=e.s;
+        V want=urge;
+        if(dot(urge,urge)==0) want=e.wish(world,t,[&](const World::Feature& f) {
+            V d=f.c-c.pos;
+            float z=dot(d,c.fwd), x=fabsf(dot(d,c.right));
+            if(z<1.3f || z>12) return .0f;
+            return (.03f+1-sat((x-c.halfWidth(z)*.8f)/1.5f))*(.06f+1-sat((z-reachOut)/4));
+        });
+        want=want+polite(s,c);
+        for(auto& o:group) if(&o!=&e) want=want+giveWay(s,o.s,.9f);
+        want=world.guide(s,want,step);
+        s.steer(want,step); s.move(step); world.settle(s,step); s.animate(step);
+    }
+    // A viperfish hangs waiting, then lunges at a lanternfish that comes close.
+    V lunge(size_t i,double t) {
+        Swimmer& s=vipers[i].s;
+        if(t<hungry[i]) return {};
+        float best=1.5f*1.5f; V to{};
+        for(auto& f:lantern.fish) {
+            V d=f.p+f.v*.25f-s.p;
+            float d2=dot(d,d);
+            if(d2<best && dot(d,s.fwd)>.3f*sqrtf(d2)) {best=d2; to=d;}
+        }
+        if(dot(to,to)==0) return {};
+        if(best<sq(s.size*.55f)) {hungry[i]=t+14+12*noise(unsigned(t*10)+unsigned(i)); return {};}
+        s.fear=std::max(s.fear,.5f); // all speed
+        return unit(to)*1.5f;
+    }
+    static float sq(float x) {return x*x;}
+    void shoals(double t,const Camera& c) {
+        float ft=float(t);
+        auto herd=[&](Shoal& shoal,V centre,V radius,float stir) {
+            shoal.step(world,step,[&](Swimmer& s,size_t) {
+                V rel=s.p-centre;
+                float out=length(V{rel.x/radius.x,rel.y/radius.y,rel.z/radius.z});
+                V go=V{sinf(ft*.2f+s.seed*90),.35f*sinf(ft*.17f+s.seed*50),cosf(ft*.23f+s.seed*70)}*(shoal.speed*stir);
+                if(out>1) go=go-rel*(std::min(1.2f,out-1)*shoal.speed*1.8f/std::max(length(rel),.1f));
+                for(auto& v:vipers) {
+                    V d=s.p-v.s.p; float l=length(d), m=.45f+.5f*length(v.s.v);
+                    if(l<m) {go=go+d*((1-l/m)*2/std::max(l,.03f)); if(length(v.s.v)>.4f) s.startle(1-.5f*l/m);}
+                }
+                return go+polite(s,c);
+            });
+        };
+        // The lanternfish wind through the bones and between the rocks.
+        float a=ft*.047f, half=c.halfWidth(5);
+        herd(lantern,{c.pos.x*.6f+half*.75f*sinf(a),1.15f+.5f*sinf(ft*.031f),4.6f+1.9f*sinf(a*2+.4f)},{1.5f,.5f,.8f},.2f);
+        herd(hatchets,{c.pos.x*.6f-half*.45f*cosf(ft*.019f),1.9f+.25f*sinf(ft*.027f),3.4f+.8f*sinf(ft*.015f)},{1.f,.4f,.6f},.3f);
+        for(size_t i=0;i<lantern.fish.size();++i) {
+            // Photophore flashes, more of them when alarmed.
             float& f=lanternFlash[i];
-            f*=expf(-dt*5);
-            if(noise(unsigned(t*60)*7919u+unsigned(i)*104729u)<.0012f) f=1;
-            s.glow=f;
+            f*=expf(-step*5);
+            if(noise(unsigned(t*60)*7919u+unsigned(i)*104729u)<.0010f+.012f*lantern.fish[i].fear) f=1;
+            lantern.fish[i].glow=f;
         }
     }
     void drift(Jelly& j,float dt,double t) {
@@ -900,25 +985,29 @@ class Scene {
         float effort=std::clamp(.5f+back.y*.8f,0.f,1.f);
         float speed=(j.kind==2?.03f:.05f)*effort;
         j.p=j.p+j.axis*(speed*c*dt*3)+V{.006f,-.018f,.003f}*dt;
-        float floorY=seabed(j.p.x,j.p.z)+.8f;
-        if(j.p.y<floorY) j.p.y+=(floorY-j.p.y)*dt;
+        // The water carries it round rocks and bones.
+        V n; float gap=world.at(j.p-j.axis*(j.size*.8f),&n)-j.size*2.f;
+        if(gap<0) j.p=j.p+n*(-gap*.8f*dt);
         if(j.kind==0) j.glow=.35+.65f*powf(.5f+.5f*sinf(float(t)*.21f+j.seed*20),4.f);
         else j.glow=.5f+.5f*sinf(float(t)*.3f+j.seed*10);
     }
     void advance(double t) {
-        float dt=step;
+        Camera c=cam;
+        place(t,c);
         for(auto& a:anglers) {
-            wander(a,anglers,t,dt,.35f);
+            live(a,anglers,t,c,{},2.6f);
             a.s.glow=.55f+.3f*sinf(float(t)*.9f+a.s.seed*7)+.15f*sinf(float(t)*2.3f+a.s.seed*3);
         }
-        for(auto& v:vipers) {wander(v,vipers,t,dt,.8f); v.s.glow=.4f+.2f*sinf(float(t)*.5f+v.s.seed*9);}
-        for(auto& h:hatchets) {wander(h,hatchets,t,dt,1.2f); h.s.glow=.5f;}
-        school(dt,t);
-        for(auto& j:jellies) drift(j,dt,t);
-        simulated+=dt;
+        for(size_t i=0;i<vipers.size();++i) {
+            live(vipers[i],vipers,t,c,lunge(i,t),3.2f);
+            vipers[i].s.glow=.4f+.2f*sinf(float(t)*.5f+vipers[i].s.seed*9);
+        }
+        shoals(t,c);
+        for(auto& j:jellies) drift(j,step,t);
+        simulated+=step;
     }
 public:
-    Scene(int w,int h):W(w),H(h) {
+    Scene(int w,int h) {
         pipe.init(w,h);
         frame.init();
         commonTextures();
@@ -932,10 +1021,12 @@ public:
         glow.build(env,"",fullscreenVS,glowFS,"abyss glow");
         snow.build(env,"",snowVS,snowFS,"marine snow");
         floorShader.build(env,"",floorVS,floorFS,"sea floor");
+        floorDepth.build(env,"",floorVS,"void main() {}","sea floor depth");
         jellyShader.build(env,"",jellyVS,jellyFS,"jellies");
         cam.aspect=float(w)/h;
-        cam.fovy=44*pi/180;
+        cam.fovy=fitFov(44,cam.aspect);
         cam.far=60;
+        place(0,cam);
         for(int k=0;k<2;++k) {
             FishBuilder b; b.sp=&specs[k];
             auto q=b.slice(.07f);
@@ -945,10 +1036,19 @@ public:
             Seabed bed;
             bed.terrain();
             bed.outcrops();
+            bed.whaleFall({-.1f,0,6.f},.22f);
+            int split=bed.indices.size();
             bed.fauna();
             floorVAO=bed.upload();
-            floorAll={0,int(bed.indices.size())};
-            rocks=bed.rocks;
+            solid={0,split}; delicate={split,int(bed.indices.size())-split};
+            world.init({-12,-1,-2},{12,5,16},.13f,.9f);
+            world.floor(seabed);
+            for(auto& r:bed.rocks) {
+                world.ellipsoid(r.c,{r.r*1.1f,r.r*.95f,r.r});
+                if(r.r>.3f && r.c.z<12) world.features.push_back({r.c+V{0,r.r*.3f,0},r.r,r.r*.6f+.2f});
+            }
+            for(auto& b:bed.bones) world.capsule(b.a,b.b,b.r,b.r);
+            for(float x:{-1.6f,0.f,1.4f}) world.features.push_back({V{x,.7f,6.f+x*.22f},.75f,.6f});
 #ifdef REEF_TEST
             fprintf(stderr,"Seabed: %zu vertices, %zu triangles\n",bed.vertices.size(),bed.indices.size()/3);
 #endif
@@ -961,36 +1061,41 @@ public:
             jellyKinds[2]=jm.combJelly();
             jellyVAO=jm.upload();
         }
-        auto drifter=[&](std::vector<Drifter>& list,int sp,int count,V home,V range,float size,float speed,float pause) {
-            for(int i=0;i<count;++i) {
-                Drifter d;
-                d.s.species=sp;
-                d.s.size=size*rnd(.85f,1.15f);
-                d.s.seed=rnd();
-                d.s.phase=rnd(0,tau);
-                d.home=home+V{rnd(-1,1)*range.x*.4f,rnd(-1,1)*range.y*.3f,rnd(-1,1)*range.z*.4f};
-                d.range=range;
-                d.speed=speed; d.pause=pause;
-                d.s.cruise=speed; d.s.maxTurn=sp==0?.35f:.9f; d.s.accel=.3f;
-                d.s.p=d.home;
-                d.s.v=V{rnd(-1,1),0,rnd(-1,1)}*.05f;
-                d.s.goal=d.s.p;
-                list.push_back(d);
+        const float half=cam.halfWidth(5), crowd=std::clamp(half/3.6f,.6f,2.f);
+        auto drifter=[&](std::vector<Explorer>& list,int sp,V at,float size,float speed,float pause) {
+            Explorer e;
+            Swimmer& s=e.s;
+            s.species=sp; s.size=size*rnd(.9f,1.1f); s.seed=rnd(); s.phase=rnd(0,tau);
+            s.p=at; s.v=unit(V{rnd(-1,1),0,rnd(-1,1)})*(speed*.5f); s.fwd=unit(s.v);
+            s.cruise=e.speed=speed; s.accel=sp==0?.08f:.5f; s.maxTurn=sp==0?.5f:1.3f;
+            s.girth=sp==0?.26f:.06f; s.maxPitch=.4f;
+            s.gait.coast=sp==0?.3f:.8f; s.gait.idle=sp==0?.16f:.12f; s.gait.row=sp==0?1.3f:.7f;
+            s.gait.stride=.5f; s.gait.lean=.2f; s.gait.supple=sp==0?.4f:1.5f;
+            e.pause=pause; e.gap=sp==0?.7f:1.2f; e.low=.7f; e.high=1.25f;
+            list.push_back(e);
+        };
+        drifter(anglers,0,{-.9f,.9f,2.6f},.44f,.07f,.7f);
+        drifter(anglers,0,{1.9f,1.1f,4.2f},.38f,.07f,.7f);
+        if(half>6) drifter(anglers,0,{half*.8f,1.f,4.f},.42f,.07f,.7f);
+        for(int i=0;i<(half>6?4:3);++i) drifter(vipers,1,{rnd(-.7f,.7f)*half,rnd(1.f,1.9f),rnd(2.8f,5.f)},.34f,.13f,.75f);
+        hungry.assign(vipers.size(),0);
+        for(size_t i=0;i<hungry.size();++i) hungry[i]=4+7.*i;
+        auto fill=[&](Shoal& shoal,int species,int n,V at,V spread,float a,float b) {
+            for(int i=0;i<n;++i) {
+                Swimmer s;
+                s.species=species; s.size=rnd(a,b); s.seed=rnd(); s.phase=rnd(0,tau);
+                s.p=at+V{rnd(-1,1)*spread.x,rnd(-1,1)*spread.y,rnd(-1,1)*spread.z};
+                s.v=V{1,0,rnd(-.3f,.3f)}*(shoal.speed*.8f); s.fwd=unit(s.v);
+                s.maxTurn=2.6f; s.accel=.8f; s.girth=.07f; s.glow=.5f;
+                s.gait.coast=.8f; s.gait.lean=.2f; s.gait.idle=.5f;
+                shoal.fish.push_back(s);
             }
         };
-        drifter(anglers,0,1,{-.8f,.75f,2.6f},{1.4f,.25f,.9f},.42f,.05f,.5f);
-        drifter(anglers,0,1,{2.2f,1.f,5.f},{1.8f,.35f,1.2f},.38f,.05f,.5f);
-        drifter(vipers,1,2,{0,2.f,5},{5,1.f,3},.32f,.14f,.2f);
-        drifter(hatchets,3,22,{-2.5f,2.3f,5},{2.2f,.7f,1.6f},.075f,.06f,.4f);
-        for(int i=0;i<110;++i) {
-            Swimmer s;
-            s.species=2; s.size=rnd(.075f,.1f); s.seed=rnd(); s.phase=rnd(0,tau);
-            s.p={1.f+rnd(-3,3),2.8f+rnd(-1,1),7.5f+rnd(-2,2)};
-            s.v={rnd(-.1f,.1f),0,rnd(-.1f,.1f)};
-            s.maxTurn=2.2f; s.accel=.8f;
-            lantern.push_back(s);
-        }
-        lanternFlash.assign(lantern.size(),0);
+        lantern.speed=.24f; lantern.space=1.9f; lantern.sight=7; lantern.align=.9f; lantern.cohere=.4f;
+        hatchets.speed=.10f; hatchets.space=2.4f; hatchets.sight=8; hatchets.align=.4f; hatchets.cohere=.25f;
+        fill(lantern,2,int(130*crowd),{1.f,1.4f,4.6f},{1.4f,.5f,.8f},.075f,.1f);
+        fill(hatchets,3,int(24*crowd),{-1.4f,1.9f,3.4f},{1.f,.4f,.6f},.065f,.09f);
+        lanternFlash.assign(lantern.fish.size(),0);
         const struct {int kind; V p; float size;} placed[]={
             {0,{-2.2f,2.2f,4.f},.15f},{0,{2.8f,2.8f,6.5f},.14f},{0,{-.5f,3.4f,8.5f},.14f},
             {1,{1.f,1.9f,3.4f},.11f},{1,{-3.5f,3.f,7.f},.12f},
@@ -1002,8 +1107,11 @@ public:
             j.seed=rnd(); j.phase=rnd(); j.rate=pl.kind==2?.25f:rnd(.35f,.5f);
             j.axis=unit(V{rnd(-.3f,.3f),1,rnd(-.3f,.3f)}); j.aim=j.axis;
             j.side=unit(cross(j.axis,V{rnd(-1,1),0,rnd(-1,1)}));
+            if(cam.aspect>2.4f) {j.p.x*=1.5f; j.home=j.p;}
             jellies.push_back(j);
         }
+        while(simulated<8) advance(simulated);  // settle in before the first frame
+        simulated=0;
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
 #ifdef __GLIBC__
@@ -1014,10 +1122,11 @@ public:
         target=dark?1.f:0.f;
         if(instant) night=target;
     }
-    void gatherLights(double t) {
+    void setScale(float s) {pipe.setScale(s);}
+    void gatherLights() {
         lightCount=0;
-        for(int k=0;k<2;++k) {
-            const Swimmer& s=anglers[k].s;
+        for(auto& a:anglers) {
+            const Swimmer& s=a.s;
             V o=escaOffset[0];
             V p=s.p+(s.fwd*o.x+s.up*o.y)*s.size;
             addLight(p,.012f,V{.35f,.85f,1.f}*(.05f*(.4f+s.glow)),4.f);
@@ -1035,17 +1144,16 @@ public:
             else addLight(c,j.size*.5f,V{.2f,.6f,1.f}*(.003f*j.glow),1.5f);
         }
         // The brightest lanternfish flashes.
-        std::vector<int> order(lantern.size());
+        std::vector<int> order(lantern.fish.size());
         for(size_t i=0;i<order.size();++i) order[i]=i;
         std::partial_sort(order.begin(),order.begin()+6,order.end(),
                           [&](int a,int b){return lanternFlash[a]>lanternFlash[b];});
         for(int k=0;k<6;++k) {
             int i=order[k];
             if(lanternFlash[i]<.05f) break;
-            addLight(lantern[i].p,.02f,V{.2f,.55f,1.f}*(.012f*lanternFlash[i]),1.5f);
+            addLight(lantern.fish[i].p,.02f,V{.2f,.55f,1.f}*(.012f*lanternFlash[i]),1.5f);
         }
         lights.info[0]=float(lightCount);
-        (void)t;
         glBindBuffer(GL_UNIFORM_BUFFER,lightUBO);
         glBufferSubData(GL_UNIFORM_BUFFER,0,sizeof(LightBlock),&lights);
     }
@@ -1053,7 +1161,7 @@ public:
         std::vector<int> order(jellies.size());
         for(size_t i=0;i<order.size();++i) order[i]=i;
         std::sort(order.begin(),order.end(),[&](int a,int b){
-            return length(jellies[a].p-camPos)>length(jellies[b].p-camPos);});
+            return length(jellies[a].p-cam.pos)>length(jellies[b].p-cam.pos);});
         jellyShader.use();
         glBindVertexArray(jellyVAO);
         glEnable(GL_BLEND);
@@ -1072,63 +1180,64 @@ public:
         glDisable(GL_BLEND);
     }
     void render(double t) {
+        GPU_FRAME();
         float dt=std::clamp(float(t-previous),0.f,.1f);
         previous=t;
         night+=std::clamp(target-night,-.5f*dt,.5f*dt);
-        float ft=float(t);
-        camPos={1.6f*sinf(ft*.017f)+.6f*sinf(ft*.041f),1.6f+.3f*sinf(ft*.023f),-1.2f+.8f*sinf(ft*.013f)};
         if(t-simulated>30) simulated=t-30;
-        while(simulated+step*.5<t) advance(simulated);
-
-        float yaw=.2f*sinf(ft*.012f+.5f)+.1f*sinf(ft*.029f);
-        float pitch=.0f+.04f*sinf(ft*.02f);
-        V dir={sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)};
-        V eye=camPos, look=camPos+dir;
+        while(simulated+step<=t) advance(simulated);
+        const float ahead=float(t-simulated);
+        place(t,cam);
 #ifdef REEF_TEST
         if(const char* e=getenv("FISHCAM")) {
             // 0-1 anglers, 2-3 viperfish, 4 hatchetfish, 5 lanternfish, 6+ jellies.
             int k=atoi(e);
             V p,f; float size;
             if(k<6) {
-                const Swimmer& s=k<2?anglers[k].s:k<4?vipers[k-2].s:k==4?hatchets[0].s:lantern[0];
+                const Swimmer& s=k<2?anglers[k].s:k<4?vipers[k-2].s:k==4?hatchets.fish[0]:lantern.fish[0];
                 p=s.p; f=s.fwd; size=s.size;
             } else {
                 auto& j=jellies[std::min<size_t>(k-6,jellies.size()-1)];
                 p=j.p; f={1,0,0}; size=j.size*4;
             }
             V side=unit(cross(f,{0,1,0}));
-            eye=p-side*(size*1.8f)+V{0,size*.2f,0}+f*(size*.3f);
-            look=p;
+            cam.look(p-side*(size*1.8f)+V{0,size*.2f,0}+f*(size*.3f),p);
         }
 #endif
-        cam.look(eye,look);
-        frame.camera(cam,W,H,t,night);
+        frame.camera(cam,pipe.W,pipe.H,t,night);
         // No shadow map: this matrix puts everything beyond its far plane.
         M4 none; none.m[14]=4; none.m[15]=1;
         frame.light({0,1,0},40,none);
         frame.upload();
-        gatherLights(t);
+        gatherLights();
 
-        kit.clear();
-        for(auto& a:anglers) kit.lists[0].push_back(a.s.instance());
-        for(auto& v:vipers) kit.lists[1].push_back(v.s.instance());
-        for(auto& s:lantern) kit.lists[2].push_back(s.instance());
-        for(auto& h:hatchets) kit.lists[3].push_back(h.s.instance());
+        kit.begin(cam,pipe.H);
+        for(auto& a:anglers) kit.add(0,a.s.instance(ahead));
+        for(auto& v:vipers) kit.add(1,v.s.instance(ahead));
+        for(auto& s:lantern.fish) kit.add(2,s.instance(ahead));
+        for(auto& s:hatchets.fish) kit.add(3,s.instance(ahead));
         kit.upload();
 
         pipe.beginScene();
-        glDisable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
-        background.use();
-        pipe.fullscreen();
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
-        floorShader.use();
-        glBindVertexArray(floorVAO);
-        glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-        floorAll.draw();
-        glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         kit.draw(false);
+        GPU_MARK("fish");
+        glBindVertexArray(floorVAO);
+        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+        floorDepth.use();
+        solid.draw();
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+        floorShader.use();
+        solid.draw();
+        glDepthFunc(GL_LESS);
+        glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+        delicate.draw();
+        glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+        GPU_MARK("floor");
+        pipe.behind(background);
+        GPU_MARK("background");
         drawJellies();
         glDepthMask(GL_FALSE);
         glEnable(GL_BLEND);
@@ -1138,15 +1247,17 @@ public:
         glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,9000);
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
-        pipe.resolve();
-        pipe.volume(glow);
+        GPU_MARK("jellies");
+        pipe.volume(glow,false);
+        GPU_MARK("glow");
         Grade g;
-        g.exposure=lerpf(3.2f,4.f,night);
-        g.bloom=.16f;
-        g.vignette=.4f;
+        g.exposure=lerpf(4.6f,4.4f,night);
+        g.bloom=.14f;
+        g.vignette=.36f;
         g.saturation=1.1f;
         g.contrast=1.05f;
         pipe.present(g,t);
+        GPU_MARK("present");
     }
 };
 

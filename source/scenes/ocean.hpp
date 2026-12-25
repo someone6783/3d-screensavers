@@ -178,84 +178,103 @@ inline std::vector<Spec> species() {
 
 struct Hunter {
     Swimmer s;
-    int state=0; // 0 patrol, 1 attack, 2 recover
+    // Tuna patrol, dash through the ball and swing out again. Sailfish close
+    // in with the sail furled, raise it beside the ball, and slash.
+    enum {Patrol,Strike,Slash,Away} doing=Patrol;
     double until=0;
-    V target{};
-    float orbit=8, height=0, dir=1;
+    V aim{};              // where in the ball it strikes, from the centre
+    float orbit=8,height=0,dir=1,slash=0;
+    bool sail() const {return s.species==2;}
 };
 
 class Scene {
-    int W,H;
     Pipeline pipe;
     FrameUniforms frame;
     ShadowMap shadow;
     FishKit kit;
     Camera cam;
     Water water;
-    std::vector<Swimmer> school;
-    std::vector<V> slot;  // preferred offset in the ball
-    std::vector<V> axis;  // individual milling axis
+    World open;            // nothing to swim round but one another
+    Shoal school;
     std::vector<Hunter> hunters;
-    Grid grid;
-    V ball{0,-9,0};
+    V ball{0,-9,0},radii{2.6f,1.9f,2.6f},axis{0,1,0};
+    float roam=2.2f;
     double simulated=0, previous=0;
     float night=0,target=0;
+    unsigned strikes=0;
     static constexpr float step=1.f/60;
     V ballAt(double t) const {
-        return {2.2f*sinf(float(t)*.037f)+.8f*sinf(float(t)*.083f),-9.f+1.1f*sinf(float(t)*.029f),
+        return {roam*sinf(float(t)*.037f)+.36f*roam*sinf(float(t)*.083f),-9.f+1.1f*sinf(float(t)*.029f),
                 1.6f*sinf(float(t)*.031f+1.3f)};
     }
+    // A slow drift beside and a little below the ball, gazing up toward the light.
+    void place(double t,V& eye,V& look) const {
+        float ft=float(t);
+        V b=ballAt(t);
+        float yaw=.30f*sinf(ft*.021f)+.12f*sinf(ft*.047f);
+        V centre={b.x*.5f,b.y,b.z*.5f};
+        eye=centre+V{sinf(yaw)*-8.6f,-2.2f+.4f*sinf(ft*.05f),-cosf(yaw)*8.6f};
+        look=centre+V{0,.75f+.4f*sinf(ft*.037f),0};
+    }
 public:
-    Scene(int w,int h):W(w),H(h) {
+    Scene(int w,int h) {
         pipe.init(w,h);
         frame.init();
         commonTextures();
-        shadow.init(4096);
+        shadow.init(2048,false);
         water.sunAir=unit({.22f,.86f,.46f});
-        water.init(palette);
+        water.init(palette,"#define SHAFT_STEPS 10");
         kit.init(species(),water.env.c_str(),paint);
         cam.aspect=float(w)/h;
-        cam.fovy=40*pi/180;
+        cam.fovy=fitFov(40,cam.aspect);
         cam.far=90;
         Random rnd(4711);
-        float wide=std::clamp(cam.aspect/1.78f,1.f,1.6f);
-        int n=int(2800*wide);
+        // On a wide screen the ball is longer, holds more fish and roams further.
+        float wide=std::clamp(cam.halfWidth(9)/5.8f,.75f,2.f);
+        radii={2.5f*powf(wide,.8f),1.85f,2.5f};
+        roam=std::max(.5f,cam.halfWidth(9)*.38f);
+        ball=ballAt(0);
+        school.speed=1.05f; school.space=1.15f; school.sight=2.6f;
+        school.align=1.2f; school.cohere=.35f; school.part=1.3f;
+        int n=int(3200*std::clamp(wide,.8f,1.6f));
         for(int i=0;i<n;++i) {
             Swimmer f;
             V o;
             do o=rnd.inBox({-1,-1,-1},{1,1,1}); while(dot(o,o)>1);
-            o=mul(o,V{2.5f,1.9f,2.5f}*sqrtf(wide));
-            slot.push_back(o);
-            V a=unit(V{rnd(-.35f,.35f),1,rnd(-.35f,.35f)});
-            axis.push_back(a);
+            o=mul(o,radii);
             f.p=ball+o;
-            f.v=unit(cross(a,o))*1.2f;
+            f.v=unit(cross({0,1,0},o)+V{rnd(-.2f,.2f),0,rnd(-.2f,.2f)})*1.1f;
             f.fwd=unit(f.v);
             f.size=rnd(.17f,.22f);
             f.seed=rnd();
             f.phase=rnd(0,tau);
             f.species=0;
-            f.beatScale=1.15f;
-            school.push_back(f);
+            f.maxTurn=3.2f; f.accel=2.6f; f.maxPitch=.8f;
+            f.gait.coast=.5f; f.gait.stride=.7f; f.gait.lean=.16f;
+            school.fish.push_back(f);
         }
         for(int i=0;i<6;++i) {
             Hunter h;
             bool sail=i>=4;
-            h.s.species=sail?2:1;
-            h.s.size=sail?rnd(2.3f,2.6f):rnd(1.25f,1.55f);
-            h.s.cruise=sail?1.3f:1.6f;
-            h.s.maxTurn=sail?.7f:.8f;
-            h.s.maxPitch=.35f;
-            h.s.accel=sail?1.4f:1.8f;
-            h.s.seed=rnd();
-            h.orbit=rnd(7.f,10.5f)*wide;
-            h.height=rnd(-2.5f,3.f);
-            h.dir=i%2?1.f:-1.f;
-            float a=rnd(0,tau);
-            h.s.p=ball+V{cosf(a)*h.orbit,h.height,sinf(a)*h.orbit};
-            h.s.v=V{-sinf(a),0,cosf(a)}*(h.s.cruise*h.dir);
-            h.s.fwd=unit(h.s.v);
-            h.until=6+i*4.5+rnd(0,4);
+            Swimmer& s=h.s;
+            s.species=sail?2:1;
+            s.size=sail?rnd(2.3f,2.6f):rnd(1.25f,1.55f);
+            s.cruise=sail?1.2f:1.7f;
+            s.maxTurn=sail?.75f:.95f;
+            s.maxPitch=.45f;
+            s.accel=sail?2.2f:3.f;
+            s.gait.coast=sail?.7f:.35f;
+            s.gait.stride=.72f; s.gait.idle=.5f; s.gait.lean=.55f; s.gait.row=.2f; s.gait.supple=.7f;
+            s.gait.furl=sail?.96f:.55f;
+            s.seed=rnd();
+            h.orbit=rnd(1.3f,2.2f);
+            h.height=rnd(-1.8f,1.6f);
+            h.dir=i<4?1.f:-1.f;   // the tuna hunt as a pack
+            float a=i<4?-.6f-i*.45f:rnd(0,tau);
+            s.p=ball+V{cosf(a)*(radii.x+2.5f),h.height,sinf(a)*(radii.z+2.5f)};
+            s.v=V{-sinf(a),0,cosf(a)}*(s.cruise*h.dir);
+            s.fwd=unit(s.v);
+            h.until=5+(i<4?i*1.7f:9+i*5.f);
             hunters.push_back(h);
         }
         glEnable(GL_DEPTH_TEST);
@@ -268,127 +287,127 @@ public:
         target=dark?1.f:0.f;
         if(instant) night=target;
     }
+    void setScale(float s) {pipe.setScale(s);}
 private:
+    void hunt(Hunter& h,double t,V eye) {
+        const float dt=step;
+        Swimmer& s=h.s;
+        V rel=s.p-ball, desired;
+        float edge=length(V{rel.x/radii.x,rel.y/radii.y,rel.z/radii.z}); // 1 at the edge of the ball
+        float quick=s.maxTurn;
+        switch(h.doing) {
+        case Hunter::Patrol: {
+            // Circle well outside, closing in as the time to strike comes.
+            V flat={rel.x/(radii.x+3),0,rel.z/(radii.z+3)};
+            float r=length(flat), close=float(ease(1-(h.until-t)/4));
+            V in=flat*(1/std::max(r,.1f)), around=unit(cross({0,h.dir,0},in));
+            float wanted=lerpf(h.orbit,.95f,close);
+            desired=around*s.cruise+in*((wanted-r)*1.6f)+V{0,(ball.y+h.height-s.p.y)*.35f,0};
+            if(t>h.until) {
+                Random rnd(7717u*++strikes);
+                h.aim=mul(rnd.inBox({-.45f,-.45f,-.45f},{.45f,.45f,.45f}),radii);
+                h.doing=Hunter::Strike;
+                h.until=t+7;
+            }
+            break;
+        }
+        case Hunter::Strike: {
+            V to=ball+h.aim-s.p; float d=length(to);
+            if(h.sail()) {
+                // Creep up, sail rising, until the bill is among the fish.
+                float near=ease((3.2f-(d-1.4f))/2.4f);
+                s.gait.furl=lerpf(.96f,.0f,near);
+                desired=to*(lerpf(2.4f,.9f,near)/std::max(d,.1f));
+                if(edge<1.05f) {h.doing=Hunter::Slash; h.until=t+1.5; h.slash=0;}
+            } else {
+                desired=to*(5.6f/std::max(d,.1f));
+                quick*=1.7f;
+                if(d<.9f) {h.doing=Hunter::Away; h.until=t+2.2;}
+            }
+            if(t>h.until) {h.doing=Hunter::Away; h.until=t+2;}
+            break;
+        }
+        case Hunter::Slash:
+            // Whip the bill from side to side.
+            h.slash+=dt*tau*1.9f;
+            desired=unit(s.v+cross(s.fwd,{0,1,0})*(1.1f*cosf(h.slash)))*1.6f;
+            quick*=5;
+            if(t>h.until) {h.doing=Hunter::Away; h.until=t+3;}
+            break;
+        case Hunter::Away: {
+            // Carry on through and peel off, up or down, clear of the ball.
+            if(h.sail()) s.gait.furl=std::min(.96f,s.gait.furl+dt*.8f);
+            V out=unit(V{rel.x,h.height*.5f,rel.z});
+            desired=unit(unit(s.v)+out*.35f)*(s.cruise*(h.sail()?1.4f:2.2f));
+            if(t>h.until && edge>1.3f) {
+                Random rnd(3331u*++strikes);
+                h.doing=Hunter::Patrol;
+                h.until=t+rnd(h.sail()?14:7,h.sail()?30:17);
+                h.height=rnd(-1.8f,1.6f);
+                h.orbit=rnd(1.3f,2.2f);
+            }
+            break;
+        }}
+        // Keep clear of the camera, the surface and the other hunters.
+        V c=s.p-eye; float cd=length(c);
+        if(cd<4.5f) desired=desired+c*((4.5f-cd)*.9f/cd);
+        for(auto& o:hunters) if(&o!=&h) desired=desired+giveWay(s,o.s,.8f)*1.5f;
+        if(s.p.y>-2.5f) desired.y-=(s.p.y+2.5f)*2;
+        std::swap(quick,s.maxTurn);
+        s.steer(desired,dt);
+        std::swap(quick,s.maxTurn);
+        s.move(dt);
+        s.animate(dt);
+    }
     void advance(double t) {
         ball=ballAt(t);
-        float dt=step;
-        grid.build(school,.55f);
-        for(auto& h:hunters) {
-            auto& s=h.s;
-            V rel=s.p-ball;
-            V desired;
-            if(h.state==0) {
-                V flat={rel.x,0,rel.z};
-                float r=length(flat);
-                V around=unit(cross({0,h.dir,0},flat));
-                V in=flat*(1/std::max(r,.1f));
-                desired=around*s.cruise+in*((h.orbit-r)*.35f)+V{0,(ball.y+h.height-s.p.y)*.3f,0};
-                if(t>h.until) {
-                    h.state=1;
-                    Random rnd(unsigned(t*1000)+unsigned(s.seed*1e6f));
-                    h.target=ball+rnd.inBox({-1.5f,-1,-1.5f},{1.5f,1,1.5f});
-                    h.until=t+9;
-                }
-            } else if(h.state==1) {
-                V to=h.target-s.p;
-                float d=length(to);
-                desired=to*((s.species==2?4.2f:5.2f)/std::max(d,.1f));
-                if(d<1.2f || dot(to,s.v)<0 || t>h.until) {h.state=2; h.until=t+2.5;}
-            } else {
-                desired=unit(s.v)*(s.cruise*1.6f);
-                if(t>h.until) {
-                    h.state=0;
-                    Random rnd(unsigned(t*977));
-                    h.until=t+rnd(9,20);
-                    h.height=rnd(-2.5f,3.f);
-                }
-            }
-            // Keep clear of the camera and the other hunters.
-            V c=s.p-cam.pos;
-            float cd=length(c);
-            if(cd<6) desired=desired+c*((6-cd)*.8f/cd);
-            for(auto& o:hunters) if(&o!=&h) {
-                V d=s.p-o.s.p; float l=length(d);
-                if(l<3 && l>1e-3f) desired=desired+d*((3-l)*.6f/l);
-            }
-            if(s.p.y>-2.5f) desired.y-=(s.p.y+2.5f)*2;
-            float turn=s.maxTurn*(h.state==1?1.6f:1.f);
-            std::swap(turn,s.maxTurn);
-            s.steer(desired,dt);
-            std::swap(turn,s.maxTurn);
-            s.move(dt);
-            s.animate(dt);
-        }
-        for(size_t i=0;i<school.size();++i) {
-            Swimmer& f=school[i];
-            V sep{},ali{};
-            int n=0;
-            grid.near(f.p,[&](int j) {
-                if(size_t(j)==i || n>=14) return;
-                V d=f.p-school[j].p;
-                float d2=dot(d,d);
-                if(d2>.30f) return;
-                ++n;
-                ali=ali+school[j].v;
-                if(d2<.045f) sep=sep+d*((.045f-d2)/(d2+.003f));
-            });
+        V eye,look;
+        place(t,eye,look);
+        for(auto& h:hunters) hunt(h,t,eye);
+        // The ball mills about an axis that slowly tips over.
+        float ft=float(t);
+        axis=unit(V{.45f*sinf(ft*.053f),1,.45f*sinf(ft*.041f+2)});
+        school.step(open,step,[&](Swimmer& f,size_t) {
             V rel=f.p-ball;
-            V a=axis[i];
-            V goal=slot[i];
-            V radial=rel-a*dot(rel,a);
-            float rr=length(radial);
-            V want=radial*(1/std::max(rr,.05f));
-            V gr=goal-a*dot(goal,a);
-            float targetR=std::max(.25f,length(gr));
-            V desired=unit(cross(a,want))*(1.05f+.2f*sinf(float(t)*.4f+f.seed*9))
-                     +want*((targetR-rr)*.9f)+a*((dot(goal,a)-dot(rel,a))*.7f);
-            if(n) desired=desired+(ali*(1.f/n)-f.v)*.55f;
-            desired=desired+sep*.9f;
-            float alarm=0;
+            V r=rel-axis*dot(rel,axis);
+            float rr=length(r);
+            V n=r*(1/std::max(rr,.05f));
+            float out=length(V{rel.x/radii.x,rel.y/radii.y,rel.z/radii.z});
+            V go=cross(axis,n)*(.75f+.25f*f.seed)*(1-f.fear);
+            if(out>.9f) go=go-rel*((out-.9f)*1.5f/out);
+            if(rr<.55f) go=go+n*((.55f-rr)*1.6f);     // an open core
+            go=go+V{0,.12f*sinf(ft*.5f+f.seed*30),0};
             for(auto& h:hunters) {
-                V d=f.p-h.s.p;
-                float l=length(d), range=2.2f+h.s.size;
-                if(l<range) {
-                    V hv=unit(h.s.v);
-                    V perp=d-hv*dot(d,hv);
-                    float w=1-l/range; w*=w;
-                    desired=desired+unit(perp)*(7*w)+d*(2.5f*w/std::max(l,.1f));
-                    alarm=std::max(alarm,w);
-                }
+                // Part before a hunter and close up again behind it.
+                V d=f.p-(h.s.p+h.s.v*.12f);
+                float reach=1.1f+h.s.size*.75f+.22f*length(h.s.v), l2=dot(d,d);
+                if(l2>reach*reach) continue;
+                float l=sqrtf(l2)+.01f, near=1-l/reach;
+                V hv=unit(h.s.v), aside=d-hv*dot(d,hv);
+                go=go+unit(aside)*(6.5f*near)+d*(3*near*near/l);
+                if(near>.25f && length(h.s.v)>1.4f) f.startle(std::min(1.f,.35f+near));
             }
-            V dv=desired-f.v;
-            float lim=(4.f+10*alarm)*dt, l=length(dv);
-            if(l>lim) dv=dv*(lim/l);
-            f.v=f.v+dv;
-            float sp=length(f.v), top=1.9f+2.6f*alarm;
-            if(sp>top) f.v=f.v*(top/sp);
-            if(sp<.45f) f.v=f.v*(.45f/std::max(sp,1e-3f));
-            f.move(dt);
-            f.animate(dt);
-        }
-        simulated+=dt;
+            return go;
+        });
+        simulated+=step;
     }
 public:
     void render(double t) {
+        GPU_FRAME();
         float dt=std::clamp(float(t-previous),0.f,.1f);
         previous=t;
         night+=std::clamp(target-night,-.5f*dt,.5f*dt);
-        if(t-simulated>30) {
-            // Fast-forward from a cold start or a long pause in coarse steps.
-            simulated=t-30;
-        }
-        while(simulated+step*.5<t) advance(simulated);
+        // Fast-forward from a cold start or a long pause.
+        if(t-simulated>30) simulated=t-30;
+        while(simulated+step<=t) advance(simulated);
+        const float ahead=float(t-simulated);
 
-        // A slow drift beside and a little below the ball, gazing up toward the light.
-        float ft=float(t);
-        float yaw=.30f*sinf(ft*.021f)+.12f*sinf(ft*.047f);
-        V centre={ball.x*.5f,ball.y,ball.z*.5f};
-        V eye=centre+V{sinf(yaw)*-9.f,-2.4f+.4f*sinf(ft*.05f),-cosf(yaw)*9.f};
-        V look=centre+V{0,1.2f+.4f*sinf(ft*.037f),0};
+        V eye,look;
+        place(t,eye,look);
 #ifdef REEF_TEST
         if(const char* e=getenv("FISHCAM")) {
             int k=atoi(e);
-            const Swimmer& s=k<6?hunters[k].s:school[k];
+            const Swimmer& s=k<6?hunters[k].s:school.fish[k];
             V side=unit(cross(s.fwd,{0,1,0}));
             float d=s.size*(k<6?1.5f:1.8f);
             eye=s.p-side*d+V{0,s.size*.15f,0}+s.fwd*(s.size*.1f);
@@ -398,8 +417,8 @@ public:
         cam.look(eye,look);
 
         V sun=water.sunWater();
-        shadow.aim(sun,ball,15,15,30);
-        frame.camera(cam,W,H,t,night);
+        shadow.aim(sun,ball,std::max(9.f,radii.x+5),9,30);
+        frame.camera(cam,pipe.W,pipe.H,t,night);
         frame.light(sun,0,shadow.mat);
         frame.user(0,water.sunAir,0);
         for(int i=0;i<6;++i) {
@@ -409,24 +428,26 @@ public:
         water.drift(frame,t);
         frame.upload();
 
-        kit.clear();
-        for(auto& f:school) kit.lists[0].push_back(f.instance());
-        for(auto& h:hunters) kit.lists[h.s.species].push_back(h.s.instance());
+        kit.begin(cam,pipe.H);
+        for(auto& f:school.fish) kit.add(0,f.instance(ahead));
+        for(auto& h:hunters) kit.add(h.s.species,h.s.instance(ahead));
         kit.upload();
 
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
-        shadow.beginStatic();
         shadow.beginDynamic();
-        glClear(GL_DEPTH_BUFFER_BIT);
         kit.draw(true);
+        GPU_MARK("shadow");
 
         pipe.beginScene();
-        water.drawBackground(pipe);
         kit.draw(false);
+        GPU_MARK("fish");
+        water.drawBackground(pipe);
+        GPU_MARK("background");
         water.drawParticles(pipe,5000,night>0?900:0);
-        pipe.resolve();
+        GPU_MARK("particles");
         pipe.volume(water.volume);
+        GPU_MARK("shafts");
         Grade g;
         g.exposure=lerpf(1.05f,5.f,night);
         g.bloom=lerpf(.05f,.09f,night);
@@ -434,6 +455,7 @@ public:
         g.saturation=lerpf(1.08f,.8f,night);
         g.contrast=1.04f;
         pipe.present(g,t);
+        GPU_MARK("present");
     }
 };
 

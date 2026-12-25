@@ -33,6 +33,7 @@ constexpr char appName[]="Reef 3D";
 #include "aquarium.hpp"
 constexpr char appName[]="Reef";
 #endif
+#include "pace.hpp"
 #if defined(REEF_3D) && !defined(KOI_POND) && !defined(SCENE_FILE)
 #define HAS_SUBMARINE
 #endif
@@ -105,20 +106,13 @@ Bounds desktop(Display *d,Window root) {
     int n=0;
     XRRMonitorInfo *m=XRRGetMonitors(d,root,True,&n);
     if(!m || !n) return all;
-    // Prefer the primary and its closest neighbour on larger desktops.
-    int first=0,second=-1;
-    for(int i=0;i<n;++i) if(m[i].primary) first=i;
-    auto a=m[first];
-    long best=0;
-    for(int i=0;i<n;++i) if(i!=first) {
-        long dx=2*(m[i].x-a.x)+m[i].width-a.width;
-        long dy=2*(m[i].y-a.y)+m[i].height-a.height;
-        if(second<0 || dx*dx+dy*dy<best) {second=i; best=dx*dx+dy*dy;}
+    // The scene spans every monitor, however they are arranged.
+    int x0=m[0].x,y0=m[0].y,x1=x0,y1=y0;
+    for(int i=0;i<n;++i) {
+        x0=std::min(x0,m[i].x); x1=std::max(x1,m[i].x+m[i].width);
+        y0=std::min(y0,m[i].y); y1=std::max(y1,m[i].y+m[i].height);
     }
-    auto b=m[second<0?first:second];
-    int x=std::min(a.x,b.x), y=std::min(a.y,b.y);
-    Bounds result={x,y,std::max(a.x+a.width,b.x+b.width)-x,
-                       std::max(a.y+a.height,b.y+b.height)-y,second<0?1:2};
+    Bounds result={x0,y0,x1-x0,y1-y0,n};
     XRRFreeMonitors(m);
     return result;
 }
@@ -140,7 +134,8 @@ struct View {
     IdleClock idle;
     long long lastIdle=0;
     bool paused=false;      // the display is asleep; skip drawing
-    double resizedAt=-1;    // the host window changed size at this time
+    double resizedAt=-1;    // the window or the layout of the monitors changed at this time
+    double settled=.33;     // the pointer may jump by itself before then
     View(Display* display,Mode m=Mode::Desktop,Window parent=None,bool wake=false)
         :d(display),root(DefaultRootWindow(d)),mode(m),host(parent?parent:root),closeOnInput(wake),idle(display) {
         if(mode==Mode::Hosted) {
@@ -212,8 +207,8 @@ struct View {
         glGetIntegerv(GL_MAJOR_VERSION,&major); glGetIntegerv(GL_MINOR_VERSION,&minor);
         if(major*10+minor<33) throw std::runtime_error("OpenGL 3.3 is required.");
     }
-    // A host covering the whole screen, like a screen locker's window, gets the
-    // usual span of the primary monitor and its neighbour. Otherwise, all of it.
+    // A host covering the whole screen, like a screen locker's window, can be
+    // larger than the monitors; leave out what none of them shows.
     Bounds hostArea(int w,int h) {
         int screen=DefaultScreen(d);
         if(w==DisplayWidth(d,screen) && h==DisplayHeight(d,screen)) return desktop(d,root);
@@ -238,6 +233,7 @@ struct View {
         if(closeOnInput) lastIdle=idle.ms();
         XFlush(d);
     }
+    bool relaid(const Bounds& b) const {return area.w!=b.w || area.h!=b.h || area.x!=b.x || area.y!=b.y;}
     bool done(double seconds) {
         if(stopSignal) return true;
         while(XPending(d)) {
@@ -248,7 +244,7 @@ struct View {
                 if(e.type==DestroyNotify) return true;
                 if(e.type==ConfigureNotify) {
                     Bounds b=hostArea(e.xconfigure.width,e.xconfigure.height);
-                    if(b.w!=area.w || b.h!=area.h || b.x!=area.x || b.y!=area.y) {
+                    if(relaid(b)) {
                         area=b;
                         XMoveResizeWindow(d,window,area.x,area.y,area.w,area.h);
                         resizedAt=seconds;
@@ -282,8 +278,20 @@ struct View {
             }
             if(e.type==MotionNotify) {
                 int x=e.xmotion.x_root,y=e.xmotion.y_root;
-                if(seconds<.33) {mx=x; my=y;}
-                if(abs(x-mx)+abs(y-my)>6) return true;
+                if(seconds<settled) {mx=x; my=y;}
+                if(abs(x-mx)+abs(y-my)>6) {
+#ifdef SAVER_MODES
+                    // The server moves the pointer when the part of the desktop
+                    // under it goes, and this can arrive before the news.
+                    if(relaid(desktop(d,root))) {
+                        mx=x; my=y;
+                        settled=seconds+1;
+                        nextCheck=0;
+                        continue;
+                    }
+#endif
+                    return true;
+                }
             }
             if(randrEvent>=0 && (e.type==randrEvent+RRScreenChangeNotify || e.type==randrEvent+RRNotify)) {
                 if(e.type==randrEvent+RRScreenChangeNotify) XRRUpdateConfiguration(&e);
@@ -302,8 +310,18 @@ struct View {
             nextCheck=seconds+2;
             if(mode!=Mode::Hosted) {
                 auto b=desktop(d,root);
-                if(area.w!=b.w || area.h!=b.h || area.x!=b.x || area.y!=b.y || area.monitors!=b.monitors)
+                if(relaid(b)) {
+#ifdef SAVER_MODES
+                    // A monitor came, went or turned: move over and fit the
+                    // scene to the new layout.
+                    area=b;
+                    XMoveResizeWindow(d,window,area.x,area.y,area.w,area.h);
+                    resizedAt=seconds;
+                    settled=seconds+1;
+#else
                     return true;
+#endif
+                }
             }
             CARD16 power; BOOL enabled;
             bool asleep=dpms && DPMSInfo(d,&power,&enabled) && enabled && power!=DPMSModeOn;
@@ -356,7 +374,9 @@ int main(int argc,char **argv) try {
 #endif
 #ifdef REEF_TEST
     double duration=0;
-    bool benchmark=false;
+    bool benchmark=false,paced=false; // --paced lets the resolution adapt
+#else
+    constexpr bool paced=true;
 #endif
 #ifdef SAVER_MODES
     Mode mode=Mode::Desktop;
@@ -398,6 +418,7 @@ int main(int argc,char **argv) try {
 #endif
 #ifdef REEF_TEST
         else if(!strcmp(argv[i],"--capture")) break;
+        else if(!strcmp(argv[i],"--paced")) paced=true;
         else if(!strcmp(argv[i],"--benchmark") && i+1<argc) {
             benchmark=true; duration=atof(argv[++i]);
         } else if(!strcmp(argv[i],"--duration") && i+1<argc) duration=atof(argv[++i]);
@@ -421,7 +442,7 @@ int main(int argc,char **argv) try {
                    "Move the mouse, click or press any other key to quit.\n",appName
                    );
 #else
-            printf("%s [--fps 10..60]\nStarts the aquarium on two monitors (default 30 fps).\n"
+            printf("%s [--fps 10..60]\nStarts the aquarium across your monitors (default 30 fps).\n"
                    "Move the mouse, click, or press any key to quit.\n",appName);
 #endif
             return strcmp(argv[i],"--help")!=0;
@@ -482,6 +503,19 @@ int main(int argc,char **argv) try {
 #endif
     std::unique_ptr<Scene> owner(new Scene(view.area.w,view.area.h));
     Scene *scene=owner.get();
+    Pace pace;
+    auto fit=[&] {
+        float scale=pace.init(view.area.w,view.area.h,fps);
+#ifdef REEF_TEST
+        if(const char *s=getenv("SCALE")) scale=pace.scale=atof(s);
+#endif
+#ifdef REEF_3D
+        scene->setScale(scale);
+#else
+        (void)scale;
+#endif
+    };
+    fit();
 #ifdef REEF_3D
     view.night=night;
     scene->setNight(night,true);
@@ -493,7 +527,7 @@ int main(int argc,char **argv) try {
         return glGetError()!=GL_NO_ERROR;
     }
     GLuint timer[8]; glGenQueries(8,timer);
-    unsigned frames=0,samples=0; double total=0;
+    unsigned frames=0,timed=0,samples=0; double total=0;
     if(!benchmark)
 #endif
     view.show();
@@ -505,6 +539,7 @@ int main(int argc,char **argv) try {
     const auto tick=std::chrono::duration_cast<Clock::duration>(Seconds(1./fps));
     auto start=Clock::now(),deadline=start;
     pollfd fd{ConnectionNumber(view.d),POLLIN,0};
+    double missed=0; // the scene's clock stops while the display sleeps
     for(;;) {
         auto now=Clock::now();
         double time=Seconds(now-start).count();
@@ -518,7 +553,13 @@ int main(int argc,char **argv) try {
             owner.reset(new Scene(view.area.w,view.area.h));
             scene=owner.get();
             scene->setNight(view.night,true);
+            fit();
+#ifdef REEF_TEST
+            glGenQueries(8,timer); // the old ones went with their context
+            timed=0;
+#endif
             deadline=Clock::now();
+            missed=Seconds(deadline-start).count();
             continue;
         }
         if(clock && time>=nextClock) {
@@ -530,6 +571,7 @@ int main(int argc,char **argv) try {
             timespec quarter={0,250000000};
             ppoll(&fd,1,&quarter,nullptr);
             deadline=Clock::now();
+            missed+=Seconds(deadline-now).count();
             continue;
         }
 #endif
@@ -541,28 +583,41 @@ int main(int argc,char **argv) try {
         }
 #ifdef REEF_TEST
         if(duration>0 && time>=duration) break;
-        if(frames>unsigned(fps)+8) {
+        ++frames;
+        if(!paced) {
+        if(timed>unsigned(fps)+8) {
             GLuint64 ns;
-            glGetQueryObjectui64v(timer[frames%8],GL_QUERY_RESULT,&ns);
+            glGetQueryObjectui64v(timer[timed%8],GL_QUERY_RESULT,&ns);
             total+=ns*1.e-6;
             ++samples;
         }
-        glBeginQuery(GL_TIME_ELAPSED,timer[frames++%8]);
+        glBeginQuery(GL_TIME_ELAPSED,timer[timed++%8]);
+        }
 #endif
 #ifdef REEF_3D
         scene->setNight(view.night);
 #ifdef HAS_SUBMARINE
         if(view.summon) {
-            scene->callSub(time);
+            scene->callSub(time-missed);
             view.summon=false;
         }
 #endif
 #endif
-        scene->render(time);
+        if(paced) pace.begin();
+        scene->render(time-missed);
+        if(paced) pace.end();
 #ifdef REEF_TEST
-        glEndQuery(GL_TIME_ELAPSED);
+        if(!paced) glEndQuery(GL_TIME_ELAPSED);
 #endif
         glXSwapBuffers(view.d,view.window);
+#ifdef REEF_3D
+        if(paced && pace.update(time)) {
+            scene->setScale(pace.scale);
+#ifdef REEF_TEST
+            fprintf(stderr,"%.1f s: drawn at %.0f%% of the window's size\n",time,pace.scale*100);
+#endif
+        }
+#endif
         deadline+=tick;
         if(deadline<=now) deadline=now+tick;
     }

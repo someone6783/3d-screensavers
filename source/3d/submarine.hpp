@@ -100,7 +100,7 @@ struct Voyage {
     std::array<V,4> axes{};
     V lamp{},aim{};
     void call(double t) {
-        if(!visible) start=t-4.;
+        if(!visible) start=t;
     }
     void move(double t,float aspect) {
         if(t<start) {visible=false; return;}
@@ -163,7 +163,7 @@ void main() {
     float h=max(dot(normalize(sun+v),n),0.);
     vec3 c=tint*(.68+.43*dot(sun,n)+.135*caustic(world));
     c+=vec3(.52,.75,.8)*(.53*pow(h,38.)+.12*edge*edge);
-    c=haze(c,world,.48)*mix(vec3(1),vec3(.53,.48,.64),night);
+    c=haze(c*mix(vec3(1),vec3(.53,.48,.64),night),world,.48);
     if(part==1 || part==2) {
         c=mix(vec3(.008,.058,.103),vec3(.09,.72,.84),smoothstep(.0,1.,-r.y));
         c+=vec3(.67,.88,1.)*(.81*pow(h,58.)+.21*edge);

@@ -1,7 +1,9 @@
 #pragma once
 // A clear trout stream, seen from the bed looking across the current.
-// Rainbow and brown trout and grayling hold station behind boulders,
-// darting up to take drifting nymphs; minnows shoal over the gravel.
+// Trout hold station in the slack water behind boulders, slip out to meet
+// drifting nymphs and drop back again; the bigger ones take over the best
+// places. Grayling work their way round the stones and under a fallen tree,
+// and minnows shoal over the gravel.
 // Weed streams in the flow, leaves drift on the surface overhead and the
 // trees on the bank show through Snell's window.
 #include "water.hpp"
@@ -11,15 +13,15 @@ namespace stream {
 constexpr float flow=.38f; // surface current, towards -x
 
 constexpr auto palette=R"glsl(
-const vec3 SIGMA=vec3(.2,.095,.12);
-const vec3 HORIZON=vec3(.03,.08,.07), ABOVE=vec3(.1,.26,.24), BELOW=vec3(.01,.03,.025);
+const vec3 SIGMA=vec3(.25,.125,.165);
+const vec3 HORIZON=vec3(.075,.17,.135), ABOVE=vec3(.12,.28,.24), BELOW=vec3(.03,.07,.055);
 const vec3 GLOW_WIDE=vec3(.08,.12,.08), GLOW_NARROW=vec3(.25,.3,.2);
 const vec3 AMB_UP=vec3(.36,.5,.44), AMB_SIDE=vec3(.13,.21,.18), AMB_DOWN=vec3(.05,.07,.055);
 const vec3 SUN_RGB=vec3(1.,.95,.84)*3.4, WINDOW_RGB=vec3(.6,.85,.7)*1.3;
 const vec3 NIGHT_TINT=vec3(.55,.7,1.);
 const float NIGHT_LEVEL=.05, DEPTH_DIM=.0;
-const float CAUSTIC_SCALE=.55, CAUSTIC_GAIN=2.8;
-const float SURFACE_SCALE=.32, SURFACE_CHOP=1.5, MIRROR_GAIN=.82;
+const float CAUSTIC_SCALE=.55, CAUSTIC_GAIN=2.1;
+const float SURFACE_SCALE=.32, SURFACE_CHOP=1.5, MIRROR_GAIN=.74;
 const vec3 SNOW_BOX=vec3(14.,3.,10.), SNOW_DRIFT=vec3(-.36,.0,.0), SNOW_TINT=vec3(1.,.95,.8);
 const float SNOW_SIZE=.0035;
 const float SHAFT_SCALE=.3, SHAFT_RANGE=12.;
@@ -62,41 +64,25 @@ flat in int vMat;
 void main() {}
 #else
 out vec4 fragColor;
-// Gravel: rounded pebbles of mixed rock, two sizes, bedded in sand.
-vec4 pebbles(vec2 x,float seed) {
-    vec2 i=floor(x), f=fract(x);
-    vec4 best=vec4(0.,0.,0.,-1.);
-    for(int y=-1;y<=1;++y) for(int k=-1;k<=1;++k) {
-        vec2 g=vec2(k,y), c=i+g;
-        vec2 o=hash22(c+seed)*.6+.2;
-        vec2 r=f-g-o;
-        float h=hash12(c+seed+.5), ang=h*6.283;
-        vec2 ax=vec2(.5+.14*h,.34+.12*hash12(c+seed+2.3));
-        vec2 q=mat2(cos(ang),-sin(ang),sin(ang),cos(ang))*r/ax;
-        float hh=1.-dot(q,q);
-        if(hh>best.w) {
-            vec2 gq=mat2(cos(ang),sin(ang),-sin(ang),cos(ang))*(q/ax);
-            best=vec4(gq,h,hh);
-        }
-    }
-    return best;
-}
 vec3 rockTone(float id) {
     return id<.3?vec3(.58,.52,.42):id<.5?vec3(.45,.45,.43):id<.68?vec3(.62,.44,.3):
            id<.82?vec3(.26,.26,.27):id<.92?vec3(.4,.42,.34):vec3(.78,.76,.7);
 }
+// Gravel: pebbles of mixed rock in two sizes, bedded in sand.
 vec3 gravel(vec3 p,inout vec3 n) {
     vec3 col=vec3(.52,.46,.36)*(.8+.3*texture(noiseTex,p*.6).r);
     vec2 slope=vec2(0.);
     float ao=1.;
     for(int L=0;L<2;++L) {
-        vec4 pb=pebbles(p.xz*(L==0?6.5:15.),float(L)*17.3);
-        float on=smoothstep(0.,.12,pb.w);
-        if(on<=0.) continue;
-        vec3 tone=rockTone(fract(pb.z*7.13))*(.8+.35*fract(pb.z*31.7));
+        vec2 uv=L==0?p.xz*(6.5/16.):mat2(.8,.6,-.6,.8)*p.xz*(15./16.)+.31;
+        vec4 pb=texture(detailTex,uv);
+        // Far off, each pixel holds many pebbles: use their mean colour.
+        float blur=smoothstep(5.,18.,min(length(dFdx(uv)),length(dFdy(uv)))*2048.);
+        float on=mix(smoothstep(0.,.12,pb.a),.8,blur);
+        vec3 tone=mix(rockTone(pb.b)*(.8+.35*fract(pb.b*31.7)),vec3(.49,.45,.375),blur);
         col=mix(col,tone,on);
-        slope=mix(slope,-pb.xy*.35*inversesqrt(max(pb.w,.05)),on);
-        ao=min(ao,mix(1.,.78+.22*smoothstep(0.,.5,pb.w),on));
+        slope=mix(slope,(pb.xy-.5)*3.5,on);
+        ao=min(ao,mix(1.,.78+.22*smoothstep(0.,.5,pb.a),on));
     }
     n=normalize(n+vec3(slope.x,0.,slope.y)*.35);
     float silt=smoothstep(.58,.72,texture(noiseTex,p*.35).r*.7+texture(noiseTex,p*1.3).g*.3);
@@ -110,19 +96,24 @@ void main() {
     float rough=.6, spec=.04, trans=0.;
     int m=vMat;
     if(m==0) {
-        albedo=gravel(vWorld,n);
+        // The gravel gives way to the earth of the far bank.
+        float earth=smoothstep(5.1,5.5,vWorld.z+texture(noiseTex,vWorld*.8).g*1.2-.6);
+        albedo=earth<1.?gravel(vWorld,n):vec3(0.);
+        albedo=mix(albedo,vec3(.15,.11,.07)*(.7+.5*texture(noiseTex,vWorld*vec3(3.,1.,3.)).r),earth);
         rough=.65;
     } else if(m==1) {
         // River stone: speckled rock under a film of diatoms on top.
         vec4 a=texture(noiseTex,vWorld*.9+vParam.w), b=texture(noiseTex,vWorld*4.7);
         albedo=vColor*(.72+.45*a.r)*(.9+.2*b.g);
-        float speck=smoothstep(.72,.8,b.b);
-        albedo=mix(albedo,vColor.r>.6?vec3(.3):vec3(.85),speck*vParam.z);
+        vec4 g=texture(noiseTex,vWorld*17.);
+        albedo*=.78+.44*g.r;
+        float speck=smoothstep(.62,.8,g.b*.7+b.b*.3);
+        albedo=mix(albedo,vColor.r>.6?vec3(.3):vec3(.75),speck*vParam.z*.7);
         float band=smoothstep(.04,.0,abs(fract(dot(vWorld,vec3(2.1,3.7,1.3))+a.g)-.5)-.44)*step(.8,vParam.w);
         albedo=mix(albedo,vec3(.85,.83,.78),band);
         float film=smoothstep(.2,.9,n.y)*smoothstep(.35,.65,a.b+b.r*.3);
         albedo=mix(albedo,vec3(.22,.21,.09),film*.7);
-        n=normalize(n+(b.rgb-.5)*.12);
+        n=normalize(n+(b.rgb-.5)*.16+(g.rgb-.5)*.22);
         rough=mix(.32,.55,film); spec=.05;
     } else if(m==2) {
         if(dot(n,v)<0.) n=-n;
@@ -157,9 +148,33 @@ void main() {
 #endif
 )glsl";
 
+// The pebbles, drawn once into a tile of 16 by 16: slope, kind of rock, height.
+constexpr auto pebbleFS=R"glsl(
+in vec2 uv;
+out vec4 pixel;
+void main() {
+    vec2 x=uv*16., i=floor(x), f=fract(x);
+    vec4 best=vec4(0.,0.,0.,-1.);
+    for(int y=-1;y<=1;++y) for(int k=-1;k<=1;++k) {
+        vec2 g=vec2(k,y), c=mod(i+g,16.);
+        vec2 o=hash22(c)*.6+.2;
+        vec2 r=f-g-o;
+        float h=hash12(c+.5), ang=h*6.283;
+        vec2 ax=vec2(.5+.14*h,.34+.12*hash12(c+2.3));
+        vec2 q=mat2(cos(ang),-sin(ang),sin(ang),cos(ang))*r/ax;
+        float hh=1.-dot(q,q);
+        if(hh>best.w) best=vec4(mat2(cos(ang),sin(ang),-sin(ang),cos(ang))*(q/ax),h,hh);
+    }
+    vec2 slope=-best.xy*.35*inversesqrt(max(best.w,.05));
+    pixel=vec4(clamp(slope/3.5+.5,0.,1.),fract(best.z*7.13),max(best.w,0.));
+}
+)glsl";
+
 // Leaves: most float on the surface, a few sink and tumble in the current.
 constexpr auto leafVS=R"glsl(
+const int LEAVES=90;
 uniform int floating;
+uniform vec4 food[8]; // nymphs the trout are after, w = size
 out vec2 vQuad;
 out vec3 vWorld,vNormal,vColor;
 void main() {
@@ -169,8 +184,8 @@ void main() {
     vec3 h=vec3(hash11(id*.37+.1),hash11(id*.71+.3),hash11(id*1.13+.7));
     float h4=hash11(id*2.9+.2);
     bool sink=gl_InstanceID>=floating;
-    const float span=22.;
-    float speed=sink?.28:.42;
+    const float span=26.;
+    float speed=sink?.28:.38;
     float x=camPos.x+mod(h.x*span-speed*TIME-camPos.x+span*.5,span)-span*.5;
     float z=mix(-1.6,6.5,h.y);
     vec3 c;
@@ -188,12 +203,15 @@ void main() {
         a1=normalize(vec3(cos(t),sin(t*.7)*.6,sin(t)));
         a2=normalize(cross(a1,normalize(vec3(sin(t*.5),1.,cos(t*.8)))));
     }
+    int nymph=gl_InstanceID-LEAVES;
+    if(nymph>=0) {c=food[nymph].xyz; size=food[nymph].w;}
     vec3 nrm=normalize(cross(a1,a2));
     float curl=.25*q.y*q.y;
     vWorld=c+(a1*q.x*1.25+a2*q.y*.7)*size+nrm*curl*size;
     vNormal=nrm;
     float k=hash11(id*5.3+.9);
     vColor=k<.3?vec3(.75,.55,.08):k<.55?vec3(.7,.25,.04):k<.8?vec3(.35,.2,.08):vec3(.3,.45,.08);
+    if(nymph>=0) vColor=vec3(.8,.72,.45);
     gl_Position=viewProj*vec4(vWorld,1.);
 }
 )glsl";
@@ -414,11 +432,13 @@ inline float bed(float x,float z) {
     return std::min(h,-.05f);
 }
 
-struct Stone {V c; float r;};
+struct Stone {V c,r; float yaw; bool big;};
+struct Rod {V a,b; float ra,rb;}; // the tree and its branches
 
 struct Bed: PropMesh {
     Random rnd{777};
     std::vector<Stone> stones;
+    std::vector<Rod> rods;
     static bool cameraZone(float x,float z) {return z<-1.2f && fabsf(x)<3.5f;}
     void terrain() {
         const int rows=150, cols=260;
@@ -428,7 +448,7 @@ struct Bed: PropMesh {
             float z=-4+14*powf(t,1.15f), x=-16+32.f*j/cols;
             float y=bed(x,z), e=.03f;
             V n=unit({bed(x-e,z)-bed(x+e,z),2*e,bed(x,z-e)-bed(x,z+e)});
-            add({x,y,z},n,{0,0,0},z>5.3f && y>-.6f?4:0);
+            add({x,y,z},n,{0,0,0},0);
         }
     }
     // A smooth, flattened river stone of the given size and orientation.
@@ -468,30 +488,36 @@ struct Bed: PropMesh {
         float y=bed(x,z);
         for(auto& s:stones) {
             float dx=x-s.c.x, dz=z-s.c.z, d2=dx*dx+dz*dz;
-            if(d2<s.r*s.r*.5f) y=std::max(y,s.c.y+s.r*.4f);
+            if(d2<s.r.z*s.r.z*.5f) y=std::max(y,s.c.y+s.r.y*.55f);
         }
         return y;
     }
     void stones_() {
-        // Boulders the trout hold behind, then cobbles packed over the gravel.
-        const V big[]={{-3.4f,0,1.6f},{1.2f,0,2.4f},{4.4f,0,1.f},{-.8f,0,3.6f},{6.6f,0,3.2f},{-6.2f,0,2.8f},{2.8f,0,4.4f}};
-        for(V b:big) {
-            float r=rnd(.38f,.55f);
-            V c={b.x,bed(b.x,b.z)+r*.18f,b.z};
-            stone(c,{r*1.25f,r*.7f,r},rnd(0,tau),rnd(-.15f,.15f),rockColor(),rnd(),18);
-            stones.push_back({c,r*1.1f});
+        // Boulders the fish hold behind and swim around, then cobbles packed
+        // over the gravel.
+        const struct {float x,z,r,h;} big[]={
+            {1.55f,.65f,.29f,.95f},{-1.05f,1.35f,.36f,1.f},{.9f,2.35f,.42f,1.05f},{3.3f,1.7f,.40f,.95f},{-2.9f,.55f,.30f,.9f},
+            {-3.4f,2.7f,.42f,.95f},{2.9f,3.9f,.5f,.95f},{6.4f,1.3f,.46f,.95f},{-6.3f,1.9f,.48f,.95f},{7.4f,3.7f,.5f,.9f},{-8.7f,3.4f,.5f,.9f},
+        };
+        for(auto& b:big) {
+            float r=b.r*rnd(.95f,1.08f);
+            V c={b.x,bed(b.x,b.z)+r*b.h*.35f,b.z}, half={r*1.25f,r*b.h,r};
+            float yaw=rnd(-.5f,.5f);
+            stone(c,half,yaw,rnd(-.12f,.12f),rockColor(),rnd(),20);
+            stones.push_back({c,half,yaw,true});
         }
-        for(int k=0;k<5000 && stones.size()<900;++k) {
+        for(int k=0;k<6000 && stones.size()<900;++k) {
             float x=rnd(-12,12), z=rnd(-3.f,6.5f);
             if(cameraZone(x,z)) continue;
             float near=std::clamp(1.f-(z+3.f)/9.f,0.f,1.f);
             float r=rnd(.04f,.11f)+rnd()*rnd()*.16f*(1-near*.5f);
             bool ok=true;
-            for(auto& s:stones) {float dx=s.c.x-x,dz=s.c.z-z; if(dx*dx+dz*dz<(s.r+r)*(s.r+r)*.55f) {ok=false; break;}}
+            for(auto& s:stones) {float dx=s.c.x-x,dz=s.c.z-z,m=s.r.z+r; if(dx*dx+dz*dz<m*m*.55f) {ok=false; break;}}
             if(!ok) continue;
-            V c={x,bed(x,z)+r*.12f,z};
-            stone(c,{r*rnd(1.1f,1.5f),r*rnd(.45f,.65f),r},rnd(0,tau),rnd(-.25f,.25f),rockColor(),rnd(),r>.12f?12:8);
-            stones.push_back({c,r});
+            V c={x,bed(x,z)+r*.12f,z}, half={r*rnd(1.1f,1.5f),r*rnd(.45f,.65f),r};
+            float yaw=rnd(0,tau);
+            stone(c,half,yaw,rnd(-.25f,.25f),rockColor(),rnd(),r>.12f?12:7);
+            stones.push_back({c,half,yaw,false});
         }
     }
     void weed(V base,float len,int ribbons) {
@@ -517,11 +543,14 @@ struct Bed: PropMesh {
         }
     }
     void log() {
-        V a={-7.5f,0,3.f}, b={-2.6f,0,4.6f};
-        a.y=bed(a.x,a.z)+.1f; b.y=bed(b.x,b.z)+.2f;
+        // A fallen tree, its root end on the bed and the other propped on a
+        // boulder, with room to swim underneath.
+        V a={-4.9f,0,2.35f}, b={.75f,0,3.05f};
+        a.y=bed(a.x,a.z)+.12f; b.y=bed(b.x,b.z)+.80f;
         auto bark=[&](V p0,V ctrl,V p1,float r0,float r1,int rows,float seed) {
             V axis0=unit(p1-p0);
-            V side=unit(cross(axis0,{0,1,0}));
+            V side=unit(cross(axis0,{0,1,0})), last=p0;
+            float lr=r0;
             for(int i=0;i<=rows;++i) {
                 float t=i/float(rows);
                 V p=p0*((1-t)*(1-t))+ctrl*(2*t*(1-t))+p1*(t*t);
@@ -534,14 +563,16 @@ struct Bed: PropMesh {
                     V rad=u*cosf(ang)+w*sinf(ang);
                     add(p+rad*r*(1+.06f*sinf(ang*3+t*9)),rad,{0,0,0},3,0,t*length(p1-p0),j/10.f,seed);
                 }
+                if(i>0) rods.push_back({last,p,lr,r});
+                last=p; lr=r;
             }
         };
-        bark(a,mix(a,b,.5f)+V{0,.05f,0},b,.16f,.11f,30,.1f);
-        for(int k=0;k<4;++k) {
-            float t=.2f+k*.2f;
-            V p=mix(a,b,t)+V{0,.08f,0};
-            V d=unit(V{rnd(-.5f,.5f),rnd(.1f,.7f),rnd(-1,1)});
-            float l=rnd(.4f,.9f);
+        bark(a,mix(a,b,.5f)+V{0,.05f,0},b,.17f,.10f,24,.1f);
+        for(int k=0;k<6;++k) {
+            float t=.12f+k*.15f;
+            V p=mix(a,b,t)+V{0,.05f,0};
+            V d=unit(V{rnd(-.6f,.6f),rnd(.0f,.5f)*(k%3==1?-1.f:1.f),(k%2?1.f:-1.f)*rnd(.4f,1)});
+            float l=rnd(.4f,.8f);
             bark(p,p+d*(l*.5f)+V{0,-.05f,0},p+d*l+V{0,-.15f,0},.035f,.012f,8,k*.3f);
         }
     }
@@ -555,16 +586,16 @@ struct Bed: PropMesh {
     }
 };
 
-struct Holder {
+// A trout keeps a post out of the current and leaves it only to feed.
+struct Trout {
     Swimmer s;
-    V station;
-    double next=0, back=0;
-    bool darting=false;
-    V target;
+    int post=-1;
+    bool feeding=false;
+    double next=0,until=0;
+    V food{};
 };
 
 class Scene {
-    int W,H;
     Pipeline pipe;
     FrameUniforms frame;
     ShadowMap shadow;
@@ -574,160 +605,273 @@ class Scene {
     Mirror mirror;
     Shader bedShader,bedShadow,leafShader,bubbleShader;
     GLuint bedVAO=0;
-    Batch staticPart,weedPart;
-    std::vector<Stone> stones;
-    std::vector<Holder> trout;
-    std::vector<Swimmer> minnows;
-    double simulated=0,previous=0;
+    Batch terrainPart,stonePart,weedPart;
+    std::vector<Stone> boulders;
+    World world;
+    std::vector<V> posts;
+    std::vector<Trout> trout;
+    std::vector<Explorer> grayling;
+    Shoal minnows;
+    double simulated=0,previous=0,reshuffle=6;
+    unsigned dice=0;
     float night=0,target=0;
-    V camPos{0,-.8f,-2.4f};
     static constexpr float step=1.f/60;
-    static V current(V p) {
-        float depth=std::clamp((p.y-bed(p.x,p.z))/.5f,0.f,1.f);
-        return {-flow*(.35f+.65f*depth),0,0};
+    void place(double t,Camera& c) const {
+        float ft=float(t);
+        V eye={.9f*sinf(ft*.017f)+.35f*sinf(ft*.041f+1),-.80f+.06f*sinf(ft*.021f),-1.85f+.2f*sinf(ft*.013f+2)};
+        float yaw=-.10f*sinf(ft*.017f+.3f)+.05f*sinf(ft*.031f);
+        float pitch=-.01f+.03f*sinf(ft*.019f);
+        c.look(eye,eye+V{sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)});
     }
-    V avoid(const Swimmer& s,float clearance) const {
-        V f{};
-        float c=s.p.y-bed(s.p.x,s.p.z)-s.size*.3f;
-        if(c<clearance) f.y+=(clearance-c)*3;
-        if(s.p.y>-.12f-s.size*.2f) f.y-=(s.p.y+.12f+s.size*.2f)*4;
-        for(auto& b:stones) {
-            if(b.r<.15f) continue;
-            V d=s.p-b.c; float l=length(d), m=b.r*1.1f+s.size*.4f;
-            if(l<m) f=f+d*((m-l)*3/std::max(l,.01f));
+    // The water runs slower near the bed and in the lee of the boulders.
+    V current(V p) const {
+        float deep=sat((p.y-bed(p.x,p.z))/.5f), run=flow*(.35f+.65f*deep);
+        for(auto& b:boulders) {
+            float back=(b.c.x-p.x)/b.r.x;
+            if(back<0 || back>4) continue;
+            float side=(p.z-b.c.z)/b.r.z, up=(p.y-b.c.y)/b.r.y;
+            run*=1-.7f*sat(1.2f-side*side)*sat(1.5f-up)*(1-back*.25f);
         }
-        if(s.p.z>5.f) f.z-=(s.p.z-5.f)*2;
-        if(s.p.z<-1.f) f.z+=(-1.f-s.p.z)*2;
-        V c2=s.p-camPos; float l=length(c2), r=.8f+s.size;
-        if(l<r) f=f+c2*((r-l)*2/std::max(l,.01f));
+        return {-run,0,0};
+    }
+    // Leave room for the camera, and stay between the surface and the banks.
+    V polite(const Swimmer& s,const Camera& c) const {
+        V f{};
+        V d=s.p-c.pos; float l=length(d), r=.75f+s.size*.8f;
+        if(l<r) f=f+d*((r-l)*1.6f/std::max(l,.05f));
+        float roof=-.07f-s.size*.13f;
+        if(s.p.y>roof) f.y-=(s.p.y-roof)*4;
+        if(s.p.z>4.9f) f.z-=(s.p.z-4.9f)*1.5f;
+        if(s.p.z<c.pos.z+.5f) f.z+=(c.pos.z+.5f-s.p.z)*1.5f;
         return f;
     }
-    // Swim relative to the water: v is the fish's own speed through it.
-    void swim(Swimmer& s,V desiredWorld,float dt) {
-        V c=current(s.p);
-        s.steer(desiredWorld-c,dt);
-        s.p=s.p+(s.v+c)*dt;
-        s.animate(dt);
+    // Fish are steered through the water, which itself is moving.
+    void swim(Swimmer& s,V wanted,V c) {
+        s.steer(world.guide(s,wanted,step)-c,step);
+        s.move(step);
+        s.p=s.p+c*step;
+        world.settle(s,step);
+        s.animate(step);
     }
-    void hold(Holder& h,double t,float dt) {
-        Swimmer& s=h.s;
-        Random rnd(unsigned(t*997)+unsigned(s.seed*1e6f));
-        if(!h.darting && t>h.next) {
-            // Rise to take a drifting nymph upstream, then drop back.
-            h.darting=true;
-            h.target=h.station+V{rnd(.6f,1.4f),rnd(.15f,.45f),rnd(-.4f,.4f)};
-            h.back=t+rnd(1.2f,2.f);
+    int freePost(const Trout& f,const Camera& c,Random& rnd,float rank) const {
+        float total=0; int best=-1;
+        for(int i=0;i<int(posts.size());++i) if(i!=f.post) {
+            V d=posts[i]-c.pos;
+            float k=1.2f-sat((fabsf(dot(d,c.right))-c.halfWidth(d.z)*.7f)/1.5f);
+            k/=.5f+length(posts[i]-f.s.p)*.5f;
+            for(auto& o:trout) if(o.post==i) k*=o.s.size<rank?.5f:0;
+            total+=k;
+            if(k>0 && rnd()*total<k) best=i;
         }
-        V goal=h.darting?h.target:h.station+V{.1f*sinf(float(t)*.3f+s.seed*9),.04f*sinf(float(t)*.5f+s.seed*4),.12f*sinf(float(t)*.23f+s.seed*7)};
-        if(h.darting && (t>h.back || length(h.target-s.p)<s.size*.3f)) {
-            h.darting=false;
-            h.next=t+rnd(14,40);
-        }
-        V to=goal-s.p;
-        float d=length(to);
-        float sp=h.darting?1.1f:std::min(.5f,d*1.2f);
-        V desired=to*(sp/std::max(d,.01f))+avoid(s,.12f);
-        for(auto& o:trout) if(&o!=&h) {
-            V e=s.p-o.s.p; float l=length(e), m=(s.size+o.s.size)*.6f;
-            if(l<m) desired=desired+e*((m-l)*2/std::max(l,.01f));
-        }
-        s.maxTurn=h.darting?3.f:1.2f;
-        swim(s,desired,dt);
+        return best;
     }
-    void shoal(float dt,double t) {
-        float ft=float(t);
-        V centre={-1.f+2.5f*sinf(ft*.02f),-1.05f+.08f*sinf(ft*.05f),1.2f+.8f*sinf(ft*.013f)};
-        V radius={1.6f,.2f,.8f};
-        for(size_t i=0;i<minnows.size();++i) {
-            Swimmer& s=minnows[i];
-            V sep{},ali{},coh{}; int n=0;
-            for(size_t j=0;j<minnows.size();++j) if(j!=i) {
-                V d=s.p-minnows[j].p; float d2=dot(d,d);
-                if(d2>.3f) continue;
-                ++n; ali=ali+minnows[j].v; coh=coh+minnows[j].p;
-                float m=s.size*2.f;
-                if(d2<m*m) sep=sep+d*((m*m-d2)/(d2+.002f));
+    void live(Trout& f,double t,const Camera& c) {
+        Swimmer& s=f.s;
+        const V cur=current(s.p), post=posts[f.post];
+        V want;
+        if(!f.feeding && t>f.next && length(post-s.p)<s.size*.5f) {
+            // Something edible comes down with the current, to one side or above.
+            Random rnd(++dice*31u);
+            float ground=bed(s.p.x+1.4f,s.p.z);
+            f.food=s.p+V{rnd(1.3f,2.2f),0,rnd(-.7f,.7f)};
+            f.food.y=lerpf(ground+.35f,rnd()<.35f?-.03f:-.2f,rnd(.3f,1.f));
+            if(world.at(f.food)>.12f) {f.feeding=true; f.until=t+5;}
+            else f.next=t+.5f;
+        }
+        s.maxTurn=1.7f; s.accel=.9f; s.maxPitch=.5f;
+        if(f.feeding) {
+            f.food=f.food+current(f.food)*step+V{0,-.01f*step,0};
+            V mouth=s.p+s.fwd*(s.size*.38f), to=f.food-mouth;
+            float d=length(to);
+            // Meet it where it will be, unhurried until it is close.
+            V aim=to+current(f.food)*std::min(d/.9f,1.2f);
+            float pace=d<1.1f?.75f:.12f;
+            want=unit(aim)*pace;
+            want.x=std::max(want.x,.35f*cur.x);
+            s.maxTurn=3.4f; s.accel=2.6f; s.maxPitch=.85f;
+            if(d<.07f || t>f.until || f.food.x<mouth.x-.12f) {
+                Random rnd(++dice*17u);
+                f.feeding=false;
+                f.next=t+rnd(5,18);
             }
-            V desired{};
-            if(n) desired=(coh*(1.f/n)-s.p)*.4f+(ali*(1.f/n)+current(s.p))*.3f;
-            desired=desired+sep*.5f;
-            V rel=s.p-centre;
-            float out=length(V{rel.x/radius.x,rel.y/radius.y,rel.z/radius.z});
-            if(out>1) desired=desired-rel*((out-1)*.6f/out);
-            desired=desired+V{sinf(ft*.4f+s.seed*9),.2f*sinf(ft*.3f+s.seed*5),cosf(ft*.35f+s.seed*7)}*.05f;
-            desired=desired+avoid(s,.06f);
-            float l=length(desired);
-            if(l>.35f) desired=desired*(.35f/l);
-            swim(s,desired,dt);
+        } else {
+            // Hang in the slack water with small corrections, easing back
+            // downstream tail first when ahead of the place.
+            float ft=float(t);
+            V goal=post+V{.05f*sinf(ft*.31f+s.seed*9),.025f*sinf(ft*.47f+s.seed*4),.07f*sinf(ft*.23f+s.seed*7)};
+            V to=goal-s.p;
+            float d=length(to);
+            want=to*(std::min(d*1.1f,d>1.2f?.55f:.34f)/std::max(d,.01f));
+            if(d<2.5f) want.x=std::max(want.x,cur.x*.8f-.02f);
         }
+        want=want+polite(s,c);
+        for(auto& o:trout) if(&o!=&f) want=want+giveWay(s,o.s);
+        for(auto& g:grayling) want=want+giveWay(s,g.s);
+        swim(s,want,cur);
+    }
+    void live(Explorer& e,double t,const Camera& c) {
+        Swimmer& s=e.s;
+        V want=e.wish(world,t,[&](const World::Feature& f) {
+            V d=f.c-c.pos;
+            float z=dot(d,c.fwd), x=fabsf(dot(d,c.right));
+            if(z<1.f || z>8) return 0.f;
+            return (.03f+1-sat((x-c.halfWidth(z)*.8f)/1.5f))*(1.3f-z/8);
+        });
+        want=want+polite(s,c);
+        for(auto& o:grayling) if(&o!=&e) want=want+giveWay(s,o.s);
+        for(auto& o:trout) want=want+giveWay(s,o.s);
+        swim(s,want,current(s.p));
     }
     void advance(double t) {
-        float dt=step;
-        for(auto& h:trout) hold(h,t,dt);
-        shoal(dt,t);
-        simulated+=dt;
+        Camera c=cam;
+        place(t,c);
+        if(t>reshuffle) {
+            // Now and then one looks for a better place. A bigger fish turns a
+            // smaller one out of its own, which has to find another.
+            Random rnd(++dice*53u);
+            reshuffle=t+rnd(7,15);
+            Trout& f=trout[std::min(int(trout.size())-1,int(rnd()*trout.size()))];
+            int to=f.feeding?-1:freePost(f,c,rnd,f.s.size);
+            if(to>=0) {
+                for(auto& o:trout) if(&o!=&f && o.post==to) {
+                    int other=freePost(o,c,rnd,0);
+                    if(other<0) other=f.post;
+                    o.post=other; o.feeding=false; o.next=t+rnd(5,15);
+                    o.s.startle(.45f);
+                }
+                f.post=to; f.next=t+rnd(4,12);
+            }
+        }
+        for(auto& f:trout) live(f,t,c);
+        for(auto& g:grayling) live(g,t,c);
+        float ft=float(t);
+        V mid={c.pos.x+(c.halfWidth(2.6f)*.7f)*sinf(ft*.041f+.4f),-1.f+.10f*sinf(ft*.09f),.55f+.75f*sinf(ft*.027f+1)};
+        minnows.step(world,step,[&](Swimmer& s,size_t) {
+            V rel=mid-s.p; rel.y*=2;
+            float d=length(rel);
+            V go=current(s.p)*-1.f+rel*(minnows.speed*std::min(1.2f,std::max(0.f,d-.45f)*1.6f)/std::max(d,.05f));
+            go=go+V{sinf(ft*.5f+s.seed*40),.3f*sinf(ft*.61f+s.seed*70),cosf(ft*.43f+s.seed*50)}*(minnows.speed*.25f);
+            auto wary=[&](const Swimmer& big) {
+                V e=s.p-big.p; float l=length(e), m=big.size*.5f+.2f+length(big.v)*.25f;
+                if(l<m) {go=go+e*((m-l)*3/std::max(l,.05f)); if(length(big.v)>.45f) s.startle(1-.5f*l/m);}
+            };
+            for(auto& f:trout) wary(f.s);
+            for(auto& g:grayling) wary(g.s);
+            return go+polite(s,c);
+        });
+        simulated+=step;
     }
 public:
-    Scene(int w,int h):W(w),H(h) {
+    Scene(int w,int h) {
         pipe.init(w,h);
         frame.init();
         commonTextures();
-        shadow.init(4096);
+        shadow.init(2048);
         water.sunAir=unit({-.25f,.85f,-.45f});
-        water.init(palette,"#define SKY_TREES\n#define MIRROR_TEX");
-        mirror.init(w,h);
+        water.init(palette,"#define SKY_TREES\n#define MIRROR_TEX\n#define CAUSTIC_FADE .16\n#define SHAFT_STEPS 9");
         kit.init(species(),water.env.c_str(),paint);
         bedShader.build(water.env.c_str(),"",bedVS,bedFS,"stream bed");
         bedShadow.build(water.env.c_str(),"#define SHADOW_PASS",bedVS,bedFS,"stream bed shadow");
         leafShader.build(water.env.c_str(),"",leafVS,leafFS,"leaves");
         bubbleShader.build(water.env.c_str(),"",bubbleVS,bubbleFS,"bubbles");
+        Shader pebbles;
+        pebbles.build(water.env.c_str(),"",fullscreenVS,pebbleFS,"pebbles");
+        bakeTexture(10,2048,pebbles,pipe.quadVAO);
         cam.aspect=float(w)/h;
-        cam.fovy=48*pi/180;
+        cam.fovy=fitFov(46,cam.aspect);
         cam.far=40;
         cam.near=.03f;
         {
             Bed b;
             b.terrain();
+            int ground=b.indices.size();
             b.stones_();
             b.log();
             int split=b.indices.size();
             for(int k=0;k<46;++k) {
-                float x=b.rnd(-10,10), z=b.rnd(-.8f,5.f);
+                float x=b.rnd(-10,10), z=b.rnd(-.6f,5.f);
                 if(Bed::cameraZone(x,z)) continue;
                 b.weed({x,b.top(x,z)-.02f,z},b.rnd(.5f,1.2f),6+int(b.rnd()*6));
             }
             bedVAO=b.upload();
-            staticPart={0,split};
+            terrainPart={0,ground};
+            stonePart={ground,split-ground};
             weedPart={split,int(b.indices.size())-split};
-            stones=b.stones;
+            // The fish see the bed, the stones and the tree.
+            world.init({-12.5f,-1.65f,-3.5f},{12.5f,.05f,6.8f},.1f,.6f);
+            world.floor(bed);
+            for(auto& s:b.stones) {
+                if(s.r.z<.08f) continue;
+                V ax={cosf(s.yaw),0,sinf(s.yaw)}, az={-sinf(s.yaw),0,cosf(s.yaw)};
+                float m=std::max(s.r.x,s.r.z);
+                world.shape(s.c-V{m,s.r.y,m},s.c+V{m,s.r.y,m},[&](V p) {
+                    V d=p-s.c, q={dot(d,ax)/s.r.x,d.y/s.r.y,dot(d,az)/s.r.z};
+                    float l=length(q), g=length(V{q.x/s.r.x,q.y/s.r.y,q.z/s.r.z});
+                    return g>1e-5f?l*(l-1.04f)/g:-.1f;
+                });
+                if(!s.big) continue;
+                boulders.push_back(s);
+                world.features.push_back({s.c+V{0,s.r.y*.45f,0},s.r.z*1.12f,s.r.y*.5f});
+                // Room behind it, beside its tail and on the cushion of water in front.
+                float y=bed(s.c.x-m-.3f,s.c.z)+.27f;
+                posts.push_back({s.c.x-m-.34f,y,s.c.z-.04f});
+                posts.push_back({s.c.x-m*.75f-.3f,y+.17f,s.c.z-s.r.z*.75f-.22f});
+                posts.push_back({s.c.x+m+.34f,y+.08f,s.c.z-.15f});
+            }
+            for(auto& r:b.rods) world.capsule(r.a,r.b,r.ra,r.rb);
+            for(float t:{.3f,.6f,.85f}) {
+                V a=b.rods[0].a, z=b.rods[23].b;
+                world.features.push_back({mix(a,z,t)-V{0,.05f,0},.22f,.2f});
+            }
+            posts.erase(std::remove_if(posts.begin(),posts.end(),[&](V p) {return world.at(p)<.14f;}),posts.end());
 #ifdef REEF_TEST
-            fprintf(stderr,"Bed: %zu vertices, %zu triangles, %zu stones\n",b.vertices.size(),b.indices.size()/3,stones.size());
+            fprintf(stderr,"Bed: %zu vertices, %zu triangles, %zu stones, %zu posts\n",b.vertices.size(),b.indices.size()/3,b.stones.size(),posts.size());
 #endif
         }
         Random rnd(5);
-        // Stations in the lee of the big boulders.
-        const struct {int sp; V at; float size;} fish[]={
-            {0,{-4.3f,0,1.5f},.48f},{1,{.2f,0,2.3f},.6f},{0,{3.4f,0,.9f},.44f},
-            {2,{-1.8f,0,.7f},.4f},{1,{5.6f,0,3.1f},.5f},{2,{-.4f,0,1.2f},.38f},
-            {0,{1.8f,0,4.2f},.44f},{2,{-7.2f,0,2.7f},.38f},
-        };
-        for(auto& f:fish) {
-            Holder hd;
-            hd.s.species=f.sp; hd.s.size=f.size; hd.s.seed=rnd(); hd.s.phase=rnd(0,tau);
-            hd.station=f.at; hd.station.y=bed(f.at.x,f.at.z)+.24f+f.size*.3f;
-            hd.s.p=hd.station; hd.s.v={flow,0,0};
-            hd.s.maxTurn=1.2f; hd.s.accel=1.2f; hd.s.maxPitch=.45f;
-            hd.next=rnd(5,30);
-            trout.push_back(hd);
+        place(0,cam);
+        const float crowd=std::clamp(cam.halfWidth(4)/3.f,.6f,1.8f);
+        auto some=[&](int n) {return std::max(1,int(n*crowd+.5f));};
+        Gait steady; steady.idle=.8f; steady.row=.6f; steady.stride=.6f; steady.lean=.3f; steady.fold=.4f;
+        const float sizes[]={.62f,.50f,.56f,.46f,.52f,.44f,.58f,.48f};
+        const int n=std::min(some(7),int(posts.size())-3);
+        for(int i=0;i<n;++i) {
+            Trout f;
+            f.s.species=i%2?0:1; f.s.size=sizes[i%8]*rnd(.95f,1.05f); f.s.seed=rnd(); f.s.phase=rnd(0,tau);
+            f.s.girth=.10f; f.s.gait=steady; f.s.p={0,-.7f,2};
+            trout.push_back(f);
+            int at=freePost(trout.back(),cam,rnd,0);
+            trout.back().post=std::max(0,at);
+            trout.back().s.p=posts[std::max(0,at)];
+            trout.back().s.v={flow,0,0};
+            trout.back().next=rnd(0,12);
         }
-        for(int i=0;i<70;++i) {
-            Swimmer s;
-            s.species=3; s.size=rnd(.055f,.08f); s.seed=rnd(); s.phase=rnd(0,tau);
-            s.p={-1+rnd(-1.5f,1.5f),-1.05f+rnd(-.1f,.1f),1.2f+rnd(-.7f,.7f)};
+        Gait glide=steady; glide.coast=.4f; glide.fold=.7f; glide.lean=.45f;
+        for(int i=0;i<some(5);++i) {
+            Explorer e;
+            Swimmer& s=e.s;
+            s.species=2; s.size=rnd(.34f,.44f); s.seed=rnd(); s.phase=rnd(0,tau);
+            s.girth=.09f; s.gait=glide; s.maxTurn=2.f; s.accel=.9f; s.maxPitch=.55f;
+            e.speed=rnd(.24f,.34f); e.pause=.4f; e.gap=.38f; e.low=.45f; e.high=1.2f;
+            s.p={rnd(-1,1)*cam.halfWidth(4),-.55f,rnd(1.2f,3.f)};
             s.v={flow,0,0};
-            s.maxTurn=3.f; s.accel=1.5f;
-            minnows.push_back(s);
+            grayling.push_back(e);
         }
+        minnows.speed=.22f; minnows.space=1.5f; minnows.sight=6; minnows.align=.8f; minnows.cohere=.3f;
+        minnows.flow=[this](V p) {return current(p);};
+        for(int i=0;i<some(90);++i) {
+            Swimmer s;
+            s.species=3; s.size=rnd(.07f,.10f); s.seed=rnd(); s.phase=rnd(0,tau);
+            s.p={rnd(-1.f,1.f),-.95f+rnd(-.12f,.12f),.6f+rnd(-.5f,.5f)};
+            s.v={flow,0,0};
+            s.maxTurn=3.6f; s.accel=1.2f; s.girth=.08f; s.gait.coast=.6f; s.gait.idle=1.6f;
+            minnows.fish.push_back(s);
+        }
+        while(simulated<6) advance(simulated); // settle in before the first frame
+        for(auto& f:trout) f.next-=simulated;
+        for(auto& g:grayling) g.until-=simulated;
+        reshuffle-=simulated;
+        simulated=0;
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
 #ifdef __GLIBC__
@@ -738,47 +882,44 @@ public:
         target=dark?1.f:0.f;
         if(instant) night=target;
     }
+    void setScale(float s) {pipe.setScale(s);}
     void render(double t) {
+        GPU_FRAME();
         float dt=std::clamp(float(t-previous),0.f,.1f);
         previous=t;
         night+=std::clamp(target-night,-.5f*dt,.5f*dt);
-        float ft=float(t);
-        camPos={1.4f*sinf(ft*.015f)+.5f*sinf(ft*.037f+1),-.92f+.06f*sinf(ft*.021f),-2.1f+.25f*sinf(ft*.011f+2)};
         if(t-simulated>30) simulated=t-30;
-        while(simulated+step*.5<t) advance(simulated);
-
-        float yaw=.12f*sinf(ft*.013f+.5f)+.06f*sinf(ft*.031f);
-        float pitch=.12f+.03f*sinf(ft*.019f);
-        V dir={sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)};
-        V eye=camPos, look=camPos+dir;
+        while(simulated+step<=t) advance(simulated);
+        const float ahead=float(t-simulated);
+        place(t,cam);
+        auto drawn=[&](const Swimmer& s) {
+            FishInstance f=s.instance(ahead);
+            f.px+=current(s.p).x*ahead;
+            return f;
+        };
 #ifdef REEF_TEST
         if(const char* e=getenv("FISHCAM")) {
-            int k=atoi(e);
-            const Swimmer& s=k<int(trout.size())?trout[k].s:minnows[0];
+            int k=atoi(e), n=trout.size();
+            const Swimmer& s=k<n?trout[k].s:k-n<int(grayling.size())?grayling[k-n].s:minnows.fish[0];
             V side=unit(cross(s.fwd,{0,1,0}));
-            eye=s.p-side*(s.size*1.6f)+V{0,s.size*.1f,0};
-            look=s.p;
+            cam.look(s.p-side*(s.size*1.6f)+V{0,s.size*.1f,0},s.p);
         }
 #endif
-        cam.look(eye,look);
-#ifdef REEF_TEST
-        if(getenv("STREAMDEBUG")) for(auto& h:trout)
-            fprintf(stderr,"sp %d at %.2f %.2f %.2f station %.2f %.2f %.2f dart %d\n",h.s.species,h.s.p.x,h.s.p.y,h.s.p.z,
-                    h.station.x,h.station.y,h.station.z,int(h.darting));
-#endif
-
+        // The light covers a fixed stretch of the stream, so the shadows of
+        // the bed need drawing only once.
         V sun=water.sunWater();
-        shadow.aim(sun,camPos+V{0,-.5f,4},9,6,8);
-        frame.camera(cam,W,H,t,night);
+        shadow.aim(sun,{0,-.8f,2.f},10.5f,5.2f,9);
+        frame.camera(cam,pipe.W,pipe.H,t,night);
         frame.light(sun,0,shadow.mat);
         frame.user(0,water.sunAir,0);
         for(int i=1;i<=6;++i) frame.user(i,{0,0,0},0);
         water.drift(frame,t,1.6f);
         frame.upload();
 
-        kit.clear();
-        for(auto& h:trout) kit.lists[h.s.species].push_back(h.s.instance());
-        for(auto& m:minnows) kit.lists[3].push_back(m.instance());
+        kit.begin(cam,pipe.H);
+        for(auto& f:trout) kit.add(f.s.species,drawn(f.s));
+        for(auto& g:grayling) kit.add(2,drawn(g.s));
+        for(auto& m:minnows.fish) kit.add(3,drawn(m));
         kit.upload();
 
         glEnable(GL_DEPTH_TEST);
@@ -786,36 +927,46 @@ public:
         if(shadow.beginStatic()) {
             bedShadow.use();
             glBindVertexArray(bedVAO);
-            staticPart.draw();
+            terrainPart.draw(); stonePart.draw();
         }
         shadow.beginDynamic();
         bedShadow.use();
         glBindVertexArray(bedVAO);
         weedPart.draw();
         kit.draw(true);
+        GPU_MARK("shadow");
 
         V nightTint=V{.55f,.7f,1.f}*.05f;
         V clear=mul(V{.02f,.05f,.045f},mix(V{1,1,1},nightTint,night));
+        mirror.init(pipe.W,pipe.H);
         mirror.begin(frame,cam,0,clear);
+        kit.draw(false,true);
         bedShader.use();
         glBindVertexArray(bedVAO);
-        staticPart.draw();
-        weedPart.draw();
-        kit.draw(false);
+        stonePart.draw(); weedPart.draw(); terrainPart.draw();
         mirror.end(frame,cam);
+        GPU_MARK("mirror");
 
         pipe.beginScene();
-        water.drawBackground(pipe);
+        kit.draw(false);
+        GPU_MARK("fish");
         bedShader.use();
         glBindVertexArray(bedVAO);
-        staticPart.draw();
-        weedPart.draw();
-        kit.draw(false);
+        stonePart.draw(); weedPart.draw(); terrainPart.draw();
+        GPU_MARK("bed");
+        water.drawBackground(pipe);
+        GPU_MARK("background");
         leafShader.use();
         glUniform1i(leafShader.loc("floating"),70);
+        float food[32]={};
+        for(size_t i=0;i<trout.size() && i<8;++i) if(trout[i].feeding) {
+            V p=trout[i].food;
+            food[i*4]=p.x; food[i*4+1]=p.y; food[i*4+2]=p.z; food[i*4+3]=.011f;
+        }
+        glUniform4fv(leafShader.loc("food"),8,food);
         glBindVertexArray(pipe.quadVAO);
         glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-        glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,90);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,98);
         glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         water.drawParticles(pipe,2500);
         glDepthMask(GL_FALSE);
@@ -826,16 +977,18 @@ public:
         glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,500);
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
-        pipe.resolve();
+        GPU_MARK("particles");
         pipe.volume(water.volume);
+        GPU_MARK("shafts");
         Grade g;
-        g.exposure=lerpf(1.f,3.4f,night);
+        g.exposure=lerpf(1.f,4.3f,night);
         g.bloom=lerpf(.05f,.07f,night);
         g.vignette=.3f;
         g.saturation=lerpf(1.08f,.8f,night);
         g.contrast=1.05f;
         g.tint=V{1.04f,1.f,.96f};
         pipe.present(g,t);
+        GPU_MARK("present");
     }
 };
 

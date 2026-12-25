@@ -47,11 +47,15 @@ out vec2 param;
 flat out int type;
 void main(){
     world=position;
-    type=int(color.w+.5);
+    type=int(255.*color.w+.5);
     if(type==2 || type==3) {
         float a=clockData.x*1.45+position.x*3.9+position.z*11.;
         float h=clamp(.42-world.y,0.,.9);
         world.xz+=h*info.y*(vec2(.041,.021)*sin(a)+vec2(.025,-.012)*cos(a*.67));
+    }
+    if(type==6) {
+        float a=clockData.x*1.31+position.x*4.7+position.z*9.;
+        world.xz+=info.x*(vec2(.041,.018)*sin(a)+vec2(.022,-.010)*cos(a*.61));
     }
     tint=color.xyz;
     N=normal;
@@ -71,7 +75,9 @@ void main(){
     float ray=caustic(world), d=dot(n,sun), vis=shadow(world,d);
     vec3 c=tint;
     if(type==0) {
-        vec2 uv=world.xz*3.31;
+        // Seen almost edge on, a flat pebble would vanish. Stretching the
+        // stones away from the viewer gives them back their height.
+        vec2 uv=world.xz*vec2(3.7,1.21);
         vec3 gravel=texture(pebbles,uv).rgb;
         c=gravel*(.71+.29*texture(grain,world.xz*1.28).r);
         c*=1.-.47*smoothstep(.48,1.32,abs(world.x));
@@ -89,6 +95,14 @@ void main(){
         c*=1.-.21*sin(param.x*137.+graininess*6.);
     } else if(type==4) {
         c*=.54+.66*texture(mineral,world*57.).z;
+    } else if(type==6) {
+        // Thin leaves pass on some of the light that falls on their far side.
+        n=faceforward(n,-v,n);
+        float through=dot(n,sun);
+        d=max(through,-.72*through)*.74+.43;
+        c*=vec3(.32,.33,.28)+vec3(1.34,1.12,.80)*param.y;
+        c+=c*vec3(.55,.42,.0)*max(0.,-through)*param.y;
+        vis=.30+.70*vis;
     } else {
         float u=abs(param.x),t=param.y;
         float centre=(1.-smoothstep(.0,.046,u));
@@ -103,13 +117,8 @@ void main(){
     }
     c*=vec3(.32,.41,.38)+max(0.,d)*vis*(.84+ray*.32);
     c+=vec3(.74,.91,.85)*pow(max(0.,dot(normalize(v+sun),n)),41.)*.113*vis;
-    c=haze(c,world,.44);
-    if(type==0) {
-        vec4 clip=project(world);
-        vec2 uv=clip.xy/clip.w*vec2(.5,-.5)+.5;
-        c=mix(c,horizon(uv),smoothstep(4.53,5.18,world.z));
-    }
     c=mix(c,c*vec3(.125,.245,.418)+vec3(.002,.009,.026),night);
+    c=haze(c,world,.62);
     c+=torch(world)*(tint+vec3(.14,.25,.29))*.66;
     pixel=vec4(c,1);
 }
@@ -131,7 +140,7 @@ void main(){
     bubble=k<146.?1:0;
     if(bubble==1){
         float sign=mod(k,2.)<1.?1.:-1.;
-        float w=clamp(eye.w/3.5556,.52,1.);
+        float w=eye.w/3.5556;
         float rise=fract(s+t*(.139+.075*r));
         p=vec3(sign*.956*w,.375-.851*rise,4.46);
         p.x+=(rand(k+301.)-.5)*(.069+.025*rise)+.016*sin(12.*rise+k)+.005*sin(rise*38.+k)+.036*sin(3.*rise+t*.78)*rise;

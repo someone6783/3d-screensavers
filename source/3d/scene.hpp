@@ -34,7 +34,7 @@ struct Program {
         glUseProgram(name);
         eye=uniform("eye"); clock=uniform("clockData"); current=uniform("current"); poses=uniform("fish");
         dark=uniform("night"); lamp=uniform("lamp"); aim=uniform("aim"); craft=uniform("craft");
-        glUniform1i(uniform("reef"),0); glUniform1i(uniform("skin"),1);
+        glUniform1i(uniform("skin"),1);
         glUniform1i(uniform("flow"),2); glUniform1i(uniform("grain"),3);
         glUniform1i(uniform("shade"),4);
         glUniform1i(uniform("mineral"),5);
@@ -44,7 +44,7 @@ struct Program {
 
 class Scene {
     static constexpr int sw=1536,sh=768;
-    int width,height;
+    ScaledFrame screen;
     float aspect;
     GLuint floorVAO,fishVAO,shadowFBO,staticFBO,subVAO;
     Batch bottom,speciesMeshes[7],hull;
@@ -84,12 +84,15 @@ class Scene {
         Program &program=shadow?fishShadow:fish;
         use(program);
         glBindVertexArray(fishVAO);
-        static_assert(sizeof(Pose)==12*sizeof(float));
+        static_assert(sizeof(Pose)==16*sizeof(float));
         for(int i=shadow?5:6;i>=0;--i) {
             int start=school.first[i], copies=school.first[i+1]-start;
             if(!copies) continue;
-            glUniform4fv(program.poses,3*copies,reinterpret_cast<const float*>(&school.poses[start]));
-            speciesMeshes[i].draw(copies);
+            for(int j=0;j<copies;j+=48) {
+                int n=std::min(copies-j,48);
+                glUniform4fv(program.poses,4*n,reinterpret_cast<const float*>(&school.poses[start+j]));
+                speciesMeshes[i].draw(n);
+            }
         }
     }
     void createShadowMap(GLuint& fbo) {
@@ -134,8 +137,37 @@ class Scene {
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
     }
+    // Leave out what never shows: the empty triangles where a tube or a leaf
+    // closes to a point, and whatever lies under the bed or beyond the sides.
+    // This follows populate(), as the fish avoid the whole habitat.
+    void trim(Habitat &mesh) const {
+        const float slope=.5f*aspect/Swarm::focal;
+        auto buried=[](V p) {
+#ifdef FISH_TANK
+            return p.y>Habitat::floorY(p.x,p.z)+.012f;
+#else
+            return p.y>.69f;
+#endif
+        };
+        size_t kept=0;
+        for(size_t i=0;i<mesh.indices.size();i+=3) {
+            V p[3];
+            int hidden=0,left=0,right=0;
+            for(int k=0;k<3;++k) {
+                p[k]=mesh.vertices[mesh.indices[i+k]].p;
+                hidden+=buried(p[k]);
+                // Wide enough for the lens drift and for shadows cast inwards.
+                left+=p[k].x<-p[k].z*slope-.55f;
+                right+=p[k].x>p[k].z*slope+.55f;
+            }
+            V n=cross(p[1]-p[0],p[2]-p[0]);
+            if(hidden==3 || left==3 || right==3 || dot(n,n)<1.e-18f) continue;
+            for(int k=0;k<3;++k) mesh.indices[kept++]=mesh.indices[i+k];
+        }
+        mesh.indices.resize(kept);
+    }
 public:
-    Scene(int w,int h):width(w),height(h),aspect(float(w)/h),school(aspect) {
+    Scene(int w,int h):screen(w,h),aspect(float(w)/h),school(aspect) {
         sky.compile(skyVS,skyFS);
         terrain.compile(terrainVS,terrainFS);
         prepass.compile(terrainVS,"void main(){}",false,true);
@@ -146,9 +178,12 @@ public:
         sub.compile(subVS,subFS);
         subShadow.compile(subVS,"void main(){}",true);
         beam.compile(beamVS,beamFS,false,true);
-        pngTexture(0,reef_begin,reef_end);
         pngTexture(1,fish_begin,fish_end);
         texture(2,384,384,light_begin,true);
+        // The surface recedes almost edge on, so filter along the view too.
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        filterSlopes();
         createGrain();
         mineralTexture();
 #ifdef FISH_TANK
@@ -172,6 +207,11 @@ public:
         {
             Habitat reef;
             reef.build(school.width);
+            school.populate(reef);
+#ifndef FISH_TANK
+            reef.distance(school.width);
+#endif
+            trim(reef);
             floorVAO=reef.upload();
             bottom={0,int(reef.indices.size())};
 #ifdef REEF_TEST
@@ -187,20 +227,21 @@ public:
         // The desktop build has no asset streaming. Once the driver has
         // copied the meshes and textures, release the temporary CPU pages.
 #ifndef _WIN32
-        madvise(const_cast<unsigned char*>(reef_begin),uintptr_t(art_end)-uintptr_t(reef_begin),MADV_DONTNEED);
+        madvise(const_cast<unsigned char*>(fish_begin),uintptr_t(art_end)-uintptr_t(fish_begin),MADV_DONTNEED);
 #endif
 #ifdef __GLIBC__
         malloc_trim(0);
 #endif
     }
 
+    void setScale(float s) {screen.resize(s);}
     void render(double t) {
         float delta=std::clamp(float(t-previous),0.f,.10f);
         previous=t;
         night+=std::clamp(target-night,-.71f*delta,.71f*delta);
         boat.move(t,aspect);
-        school.update(t,boat.visible ? boat.axes[0] : V{10,0,0});
-        camera[0]=.105*sin(t*.19)+.047*sin(t*.34);
+        school.update(t,boat);
+        camera[0]=(.105*sin(t*.19)+.047*sin(t*.34))*school.pan;
         camera[1]=.023*sin(t*.263)+.009*sin(t*.443);
         camera[2]=.064*sin(t*.163);
         camera[3]=aspect;
@@ -231,8 +272,7 @@ public:
         drawFish(true);
         drawSub(true);
 
-        glBindFramebuffer(GL_FRAMEBUFFER,0);
-        glViewport(0,0,width,height);
+        screen.begin();
         glClear(GL_DEPTH_BUFFER_BIT);
         // Only shade the visible surfaces of the branching reef. The first
         // pass uses no texture lookups and shares the window's depth buffer.
@@ -268,6 +308,7 @@ public:
 #endif
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
+        screen.present();
     }
     void setNight(bool dark,bool instant=false) {
         target=dark?1.f:0.f;

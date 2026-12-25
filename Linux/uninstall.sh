@@ -5,7 +5,7 @@ set -eu
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 dest=$data/fish-screensaver
-files="FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream"
+files="FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream Shipwreck MantaReef Mangrove"
 
 pkill -f -- "$dest/fish-screensaver daemon" 2>/dev/null || true
 

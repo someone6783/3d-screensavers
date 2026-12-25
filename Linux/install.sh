@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the seven fish screensavers for the current user. Needs no root
+# Installs the ten fish screensavers for the current user. Needs no root
 # access and changes no system settings. ./uninstall.sh removes everything.
 #
 #   Cinnamon      The fish appear whenever the Cinnamon screensaver starts.
@@ -22,7 +22,10 @@ Reef3D|Reef 3D|A tropical coral reef with a visiting submarine
 OpenOcean|Open Ocean|A sardine bait ball under attack from tuna and sailfish
 KelpForest|Kelp Forest|A Californian kelp forest with garibaldi, sheephead, bass, señoritas and jacks
 DeepSea|Deep Sea|Anglerfish, viperfish, hatchetfish, lanternfish and glowing jellies
-TroutStream|Trout Stream|Rainbow and brown trout and grayling holding in a clear stream"
+TroutStream|Trout Stream|Rainbow and brown trout and grayling holding in a clear stream
+Shipwreck|Shipwreck|A wooden wreck with a goliath grouper, barracuda, spadefish and silversides
+MantaReef|Manta Reef|Manta rays, reef sharks and clouds of small fish around a coral pinnacle
+Mangrove|Mangrove|Archerfish, silver moonies, young snappers and a barracuda among mangrove roots"
 
 while IFS='|' read -r file name about; do
     if [ ! -x "$top/$file" ]; then

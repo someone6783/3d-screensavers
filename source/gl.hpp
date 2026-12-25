@@ -8,7 +8,7 @@
 
 extern "C" const unsigned char reef_begin[],reef_end[],fish_begin[],fish_end[],light_begin[];
 
-static GLuint shaderProgram(const char *vs,const char *fs) {
+[[maybe_unused]] static GLuint shaderProgram(const char *vs,const char *fs) {
     GLuint program=glCreateProgram();
     char message[2048];
     GLint ok=0;
@@ -58,7 +58,7 @@ static void texture(unsigned unit,int w,int h,const void *data,bool rgba) {
 // The Windows front end decodes with the system's own image codecs.
 static std::vector<unsigned char> decodePNG(const unsigned char *data,size_t size,bool rgba,unsigned& w,unsigned& h);
 
-static void pngTexture(unsigned unit,const unsigned char *begin,const unsigned char *end) {
+[[maybe_unused]] static void pngTexture(unsigned unit,const unsigned char *begin,const unsigned char *end) {
     const bool rgba=unit==1 || unit==3;
     unsigned w=0,h=0;
     std::vector<unsigned char> pixels=decodePNG(begin,uintptr_t(end)-uintptr_t(begin),rgba,w,h);
@@ -69,7 +69,7 @@ static void pngTexture(unsigned unit,const unsigned char *begin,const unsigned c
     texture(unit,w,h,pixels.data(),rgba);
 }
 #else
-static void pngTexture(unsigned unit,const unsigned char *begin,const unsigned char *end) {
+[[maybe_unused]] static void pngTexture(unsigned unit,const unsigned char *begin,const unsigned char *end) {
     png_image png{};
     png.version=PNG_IMAGE_VERSION;
     if(!png_image_begin_read_from_memory(&png,begin,uintptr_t(end)-uintptr_t(begin)))

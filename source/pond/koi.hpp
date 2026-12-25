@@ -108,151 +108,217 @@ struct CarpMesh:Mesh<Scales> {
 };
 
 struct Carp {
-    V p; // steering point at the shoulders
-    float heading, size;
-    int pattern;
-    float speed=.083f, rate=0, phase=0, effort=.8f;
+    V p{},goal{}; // steering point at the shoulders
+    float heading=0,size=0,home=0,depth=0;
+    int pattern=0;
+    float speed=.083f,rate=0,phase=0,effort=.8f,fin=0,brake=0;
+    float visit=0,glide=0,pause=0,rise=0,tilt=0;
+    unsigned seed=0;
     std::array<float,5> trail{};
+    float random() {return noise(++seed);}
     V direction() const {return {cosf(heading),sinf(heading),0};}
 };
+
 struct Pond {
-    // Initial positions in fractions of the combined viewport. Distinct
-    // preferred depths let the fish thread past one another without piling up.
-    std::array<Carp,11> fish={{
-        {{.231f,.412f,.194f},-.62f,.529f,0},
-        {{.198f,.68f,.371f}, .62f,.345f,1},
-        {{.306f,.721f,.259f},-.29f,.450f,2},
-        {{.393f,.28f,.151f},2.76f,.329f,3},
-        {{.467f,.574f,.437f}, .44f,.364f,5},
-        {{.575f,.209f,.279f}, .23f,.390f,4},
-        {{.590f,.663f,.158f},2.75f,.496f,1},
-        {{.791f,.683f,.31f},-2.83f,.475f,0},
-        {{.744f,.305f,.128f},-.46f,.50f,2},
-        {{.886f,.548f,.39f},2.60f,.303f,3},
-        {{.073f,.327f,.295f},1.16f,.296f,4}
-    }};
-    float aspect;
-    double simulated=0;
+    static constexpr float step=1.f/30;
+    float aspect,bank;
     int count;
-    static constexpr float step=1.f/60;
-    Pond(float aspect):aspect(aspect),count(aspect>2.3f?11:7) {
+    std::vector<Carp> fish,last,display;
+    std::vector<V> pads;
+    double simulated=0,nextFeed=1.3;
+    unsigned event=0;
+    struct Ripple {V p{};double start=-100.;};
+    std::array<Ripple,12> circles{};
+
+    explicit Pond(float aspect):aspect(aspect),bank(.48f*std::min(1.f,sqrtf(aspect/3.f))),
+        count(std::clamp(int(3.5f+aspect*2.35f),4,24)),fish(count) {
         for(int i=0;i<count;++i) {
-            auto& f=fish[i];
-            if(count<11) f.p.x=.208f+i*.096f;
-            f.p.x=(f.p.x-.5f)*aspect;
-            f.p.y-=.5f;
-            f.size*=std::clamp(aspect/3.20f,.69f,1.f);
-            f.phase=i*1.87f;
+            Carp& f=fish[i];
+            f.seed=1733+i*397;
+            f.pattern=(i*5+2)%6;
+            f.size=(.30f+.22f*f.random())*std::clamp(.408f+aspect*.162f,.39f,1.f);
+            f.heading=(i%2?pi:0)+(f.random()-.5f)*1.85f;
             f.trail.fill(f.heading);
+            f.home=((i+.5f)/count-.5f)*aspect*.88f;
+            f.depth=.14f+.26f*f.random();
+            f.p={f.home,(f.random()-.5f)*.62f,f.depth};
+            f.phase=i*1.87f; f.fin=i*1.44f;
+            f.glide=f.random()*4;
+            // Make room for the tail at both ends from the first frame.
+            for(int j=0;j<5;++j) confine(f);
         }
+        last=display=fish;
     }
-    void advance() {
-        float t=float(simulated);
-        float turn[11]={};
-        V separation[11]={};
-        for(int i=0;i<count;++i) {
-            Carp &f=fish[i];
-            V d=f.direction(),side={-d.y,d.x,0};
-            V head=f.p+d*(f.size*.292f);
-            // Keep the body inside the pond while turning. A probe alone
-            // can be clear of the bank when the tail is still swinging out.
-            V probe=head+d*(f.speed*1.32f);
-            auto boundary=[&](V pos,float margin) {
-                float x=std::abs(pos.x),y=std::abs(pos.y);
-                float sx=std::copysign(1.f,pos.x);
-                float wx=ease((x-aspect*.5f+margin+.04f)/margin);
-                float wy=ease((y-.5f+margin)/margin);
-                // Elliptical stone banks at the two opposing corners.
-                float dx=std::max(0.f,(aspect*.45f-x)/(.13f*aspect));
-                float dy=std::max(0.f,(.5f+sx*pos.y)/.48f);
-                float bank=ease((1.0f-sqrtf(dx*dx+dy*dy))*.48f/margin+1.f);
-                V inward={-sx, .34f*sx,0};
-                V away={-sx*wx,-std::copysign(wy,pos.y),0};
-                V normal=unit({-sx*dx,sx*dy,0});
-                // At the ends, prefer swimming back into the open water
-                // to squeezing through the narrow gap behind a lily pad.
-                float end=ease((x/aspect-.29f)*7.f);
-                return away+mix(normal,inward,end*.89f)*bank;
-            };
-            V away=boundary(probe,.162f)+boundary(f.p,.168f+.23f*f.size)*1.45f;
-            // Estimate the tail's sweep using the four main joints. Let
-            // the fish push off gently as a fin gets close to the shore.
-            V tail=f.p;
-            for(int k=1;k<=4;++k) {
-                float a=(f.trail[k-1]+f.trail[k])*.5f;
-                tail=tail-V{cosf(a),sinf(a),0}*(f.size*.18f);
+
+    // Distances to the two rock banks, measured in screen heights, match
+    // the corner artwork in floorFS. The other two corners are open water.
+    struct Edge {float gap; V normal;};
+    Edge shore(V p) const {
+        float x=.5f*aspect-fabsf(p.x),y=.5f-fabsf(p.y);
+        Edge e=x<y?Edge{x,{-std::copysign(1.f,p.x),0,0}}:Edge{y,{0,-std::copysign(1.f,p.y),0}};
+        for(float side:{-1.f,1.f}) {
+            V d={p.x-.5f*aspect*side,p.y+.5f*side,0};
+            float r=length(d);
+            if(r-bank<e.gap) e={r-bank,unit(d)};
+        }
+        return e;
+    }
+    // Protect the same curved spine the shader sees. Allow extra width
+    // where the sculling pectorals sweep past the shoulders.
+    void confine(Carp& f) const {
+        if(shore(f.p).gap>f.size+.018f) return;
+        auto points=spine(f);
+        V move{};
+        for(int j=0;j<=32;++j) {
+            float radius=(j<2?.061f:j<5?.093f:j<=13?.25f:.119f)*f.size;
+            Edge e=shore(V{points[j].x,points[j].y,0}+move);
+            if(e.gap<radius+.012f) move=move+e.normal*(radius+.012f-e.gap);
+        }
+        f.p=f.p+move;
+    }
+    bool covered(V p) const {
+        for(V pad:pads) {
+            float dx=pad.x-p.x,dy=pad.y-p.y;
+            if(dx*dx+dy*dy<pad.z*pad.z) return true;
+        }
+        return false;
+    }
+    void destination(Carp& f) const {
+        // Inspect the underside of a nearby pad, then return to the pool.
+        bool shelter=!pads.empty() && f.random()<.45f;
+        if(shelter) {
+            float best=1.e6f;
+            for(int j=0;j<9;++j) {
+                V p=pads[int(f.random()*pads.size())];
+                float cost=fabsf(p.x-f.home)+f.random()*.77f+std::max(0.f,.045f-shore(p).gap)*5;
+                if(cost<best) {best=cost; f.goal=p;}
             }
-            separation[i]=boundary(tail,.128f)*.11f+boundary(head,.105f)*.083f;
-            float urgency=std::min(1.f,length(away));
-            float wander=.151f*sinf(.54f*t+i*2.18f)+.072f*sinf(.975f*t+3.48f*i);
-            // A shallow bias down the long axis favours leisurely crossings.
-            float rate=wander-.073f*d.x*d.y;
-            // Encourage some of the group to return to each end so both
-            // displays stay lively, without a visible barrier at the join.
-            if(count==11) {
-                constexpr float home[]={0,-1,-1,-1,0,1,0,1,1,1,-1};
-                if(home[i]) {
-                    float pull=ease(.54f-3.1f*f.p.x*home[i]/aspect);
-                    V aim={home[i],.32f*sinf(t*.205f+i*4.8f)-f.p.y,0};
-                    rate+=std::clamp(atan2f(dot(side,aim),dot(d,aim)),-.96f,.96f)*pull*(1-urgency);
+        } else {
+            float range=std::min(.42f*aspect,1.75f);
+            f.goal={std::clamp(f.home+(f.random()*2-1)*range,-.39f*aspect,.39f*aspect),
+                    (f.random()-.5f)*.68f,0};
+        }
+        f.goal.z=0;
+        f.depth=shelter?.29f+.085f*f.random():.13f+.28f*f.random();
+        f.visit=7+f.random()*10;
+    }
+
+    void advance() {
+        if(simulated>=nextFeed) {
+            // One fish brakes and pitches nose-up. The rings start when
+            // the mouth reaches the surface, including on skipped frames.
+            int choice=-1;
+            float best=1.e6f;
+            for(int i=0;i<count;++i) {
+                Carp& f=fish[i];
+                V nose=f.p+f.direction()*(.28f*f.size+.10f);
+                float cost=f.p.z+.29f*f.random();
+                if(!covered(nose) && shore(nose).gap>.05f && cost<best) {best=cost;choice=i;}
+            }
+            if(choice>=0) fish[choice].rise=3.7f;
+            nextFeed=simulated+4.6+noise(event+835)*3.9;
+        }
+        last=fish;
+        for(int i=0;i<count;++i) {
+            Carp& f=fish[i];
+            V dir=f.direction(),side={-dir.y,dir.x,0};
+            V head=f.p+dir*(.28f*f.size);
+            f.pause-=step;
+            f.visit-=step;
+            V to=f.goal-head; to.z=0;
+            if(f.visit<0 || length(to)<.095f) {
+                if(f.visit>0 && f.random()<.64f) f.pause=.95f+2*f.random();
+                destination(f);
+                to=f.goal-head; to.z=0;
+            }
+            V desired=unit(to)+dir*.61f;
+            float slow=0,targetDepth=f.depth;
+            for(int j=0;j<count;++j) if(i!=j) {
+                const Carp& g=last[j];
+                V d=g.p-g.direction()*(g.size*.14f)-head;
+                float vertical=d.z;d.z=0;
+                float span=.5f*(f.size+g.size);
+                float near=ease(1.44f-length(d)/span);
+                // Split vertically on converging paths. Once there is
+                // enough vertical water between the fish they can cross.
+                float sign=std::copysign(1.f,vertical);
+                targetDepth-=sign*near*span*.49f;
+                float threat=near*ease(1.38f-fabsf(vertical)/(.47f*span));
+                desired=desired-unit(d)*(1.94f*threat);
+                slow=std::max(slow,threat);
+            }
+            Edge wall=shore(head+dir*(f.speed*1.6f+.08f*f.size));
+            float urgency=ease(1.15f-wall.gap/(.48f*f.size));
+            desired=desired+wall.normal*(3.45f*urgency);
+            float angle=atan2f(dot(side,desired),dot(dir,desired));
+            if(fabsf(angle)>2.48f && fabsf(f.rate)>.1f) angle=std::copysign(fabsf(angle),f.rate);
+            float turn=std::clamp(angle*1.32f,-1.16f,1.16f);
+            f.rate+=step*3.85f*(turn-f.rate);
+            f.heading+=step*f.rate;
+            f.glide-=step;
+            if(f.glide<0) f.glide=3.25f+f.random()*3.15f;
+            bool coast=f.glide<2.19f;
+            float drive=coast?.47f:1.23f;
+            if(f.pause>0 || f.rise>1.22f) drive=.12f;
+            float target=f.size*(.265f+.089f*noise(i+33))*drive*(1-.61f*slow)*(1-.52f*urgency);
+            f.speed+=step*(target>f.speed?1.81f:coast?.87f:1.56f)*(target-f.speed);
+            f.p=f.p+f.direction()*(f.speed*step);
+
+            float up=ease((3.7f-f.rise)/1.75f)*ease(f.rise/1.26f);
+            f.tilt=.47f*up;
+            if(covered(head)) targetDepth=std::max(targetDepth,.22f);
+            targetDepth=std::clamp(targetDepth,.11f,.46f);
+            float surface=.20f*f.size+.004f;
+            targetDepth+=(surface-targetDepth)*up;
+            float limit=.44f*f.size*step;
+            f.p.z+=std::clamp((targetDepth-f.p.z)*step*(1.3f+up*3),-limit,limit);
+            f.trail[0]=f.heading;
+            float rate=f.speed/f.size;
+            for(int j=1;j<5;++j)
+                f.trail[j]+=step*(1.94f+rate*4.6f)*(f.trail[j-1]-f.trail[j]);
+            float effort=coast?.09f:.41f+rate*.87f;
+            if(drive<.2f) effort=.05f;
+            f.effort+=.12f*(effort+.16f*fabsf(f.rate)-f.effort);
+            f.phase+=step*tau*rate/.66f;
+            f.brake+=.14f*(sat(1-drive+urgency+slow)-f.brake);
+            f.fin+=step*(3.1f+f.brake*4.2f);
+            if(f.phase>32*tau) {last[i].phase-=32*tau;f.phase-=32*tau;}
+            if(f.fin>32*tau) {last[i].fin-=32*tau;f.fin-=32*tau;}
+            confine(f);
+            if(f.rise>1.55f && f.rise-step<=1.55f) {
+                V mouth=f.p+f.direction()*(.28f*f.size);
+                if(!covered(mouth)) {
+                    circles[event++%circles.size()]={mouth,simulated+step};
+                    circles[event++%circles.size()]={mouth,simulated+step+.32};
                 }
             }
-            if(urgency>.005f) {
-                float theta=atan2f(dot(side,away),dot(d,away));
-                rate+=std::clamp(theta*1.65f,-1.39f,1.39f)*urgency;
-            }
-            float slow=0;
-            for(int j=0;j<count;++j) if(i!=j) {
-                const auto &g=fish[j];
-                V diff=g.p-head-g.direction()*(g.size*.068f);
-                float axial=dot(d,diff), offset=dot(side,diff);
-                float dist=.54f*(f.size+g.size);
-                float level=.36f+.64f*ease(1.f-std::abs(diff.z)*4.9f);
-                float near=level*ease((dist*.81f-std::abs(offset))*4.1f)*
-                           ease((dist-axial)*4.f)*ease((axial+.11f)*7.f);
-                rate-=near*1.02f*std::tanh(offset*28.f)*(1-urgency);
-                slow=std::max(slow,near);
-                V delta=f.p-g.p;
-                float gap=length(delta);
-                float repel=ease(1.f-gap/(.63f*dist));
-                separation[i]=separation[i]+unit(delta)*(.127f*repel);
-                delta.z=0;
-                separation[i]=separation[i]+unit(delta)*(.062f*ease(1.f-length(delta)/(.62f*dist)));
-            }
-            turn[i]=std::clamp(rate,-1.31f,1.31f);
-            float target=(.082f+.017f*sinf(.47f*t+i*1.67f)+.012f*sinf(t*1.03f+i))*
-                         (.83f+.29f*noise(i+49))*(1-.47f*slow);
-            f.speed+=step*1.73f*(target-f.speed);
-        }
-        for(int i=0;i<count;++i) {
-            auto& f=fish[i];
-            f.rate+=step*3.85f*(turn[i]-f.rate);
-            f.heading+=step*f.rate;
-            // Propagate changes of heading down the spine over time. A
-            // turn starts at the head and the tail follows the same arc.
-            f.trail[0]=f.heading;
-            for(int k=1;k<5;++k)
-                f.trail[k]+=step*(.69f+f.speed*3.5f/f.size)*(f.trail[k-1]-f.trail[k]);
-            f.p=f.p+(f.direction()*f.speed+separation[i])*step;
-            float mean=.245f+.127f*cosf(i*2.736f+.12f*t);
-            f.p.z+=step*(mean-f.p.z)*.46f;
-            f.effort=.34f+f.speed*4.f+.12f*sinf(.75f*t+i*4)+fabsf(f.rate)*.15f;
-            f.phase=fmodf(f.phase+step*(1.90f+f.speed*4.3f/f.size+f.effort*.79f),tau*2);
+            f.rise=std::max(0.f,f.rise-step);
         }
         simulated+=step;
     }
     void update(double time) {
-        // Deterministic fixed timestep, independent of frame cap. Avoid
-        // replaying a whole sleep interval on resume.
         if(time-simulated>300.) simulated=time-step;
-        while(simulated+.5*step<time) advance();
+        while(simulated<time) advance();
+        float u=sat(1-float(simulated-time)/step);
+        auto interp=[u](float a,float b){return a+(b-a)*u;};
+        for(int i=0;i<count;++i) {
+            auto& a=last[i];auto& b=fish[i];auto& f=display[i];
+            f=b;
+            f.p=mix(a.p,b.p,u);
+            f.phase=interp(a.phase,b.phase);
+            f.fin=interp(a.fin,b.fin);
+            f.tilt=interp(a.tilt,b.tilt);
+            f.effort=interp(a.effort,b.effort);
+            f.brake=interp(a.brake,b.brake);
+            for(int k=0;k<5;++k) f.trail[k]=interp(a.trail[k],b.trail[k]);
+        }
     }
     // Track the centreline in 33 constant-length spans. A travelling wave
     // rotates each cross-section, with greater excursion near the tail.
     // Backward integration starts at the shoulder joint, so the head leads.
     struct Bone {float x,y,c,s;};
-    std::array<Bone,34> spine(int i) const {
-        const auto& f=fish[i];
+    std::array<Bone,34> spine(int i) const {return spine(display[i]);}
+    static std::array<Bone,34> spine(const Carp& f) {
         std::array<Bone,34> out{};
         for(int j=0;j<34;++j) {
             float t=j/32.f;

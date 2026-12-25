@@ -1,5 +1,5 @@
 // Windows screensaver (.scr) front end for the fish scenes.
-//   /s        full screen, across the primary monitor and its nearest neighbour
+//   /s        full screen, across every monitor
 //   /p HWND   the small preview in Screen Saver Settings
 //   /c[:HWND] the settings dialog; also what an empty command line opens
 // Settings are kept per scene under HKEY_CURRENT_USER\Software\Fish Screensavers.
@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 #include "resource.h"
+#include "pace.hpp"
 
 #ifdef SCENE_FILE
 #include SCENE_FILE
@@ -110,12 +111,13 @@ struct App {
     Run run=Run::Full;
     HINSTANCE instance=nullptr;
     HWND gl=nullptr;
-    std::vector<HWND> blanks;
     HDC dc=nullptr;
     HGLRC context=nullptr;
     Clock::time_point start=Clock::now();
     POINT mouse{};
     bool quit=false,paused=false;
+    bool moved=false;       // the monitors changed
+    double settled=.33;     // the pointer may jump by itself before then
     double elapsed() const {return Seconds(Clock::now()-start).count();}
 } app;
 
@@ -130,7 +132,7 @@ LRESULT CALLBACK saverProc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             // Windows sends a move or two as the window opens.
             POINT p;
             GetCursorPos(&p);
-            if(app.elapsed()<.33) app.mouse=p;
+            if(app.elapsed()<app.settled) app.mouse=p;
             else if(std::abs(p.x-app.mouse.x)+std::abs(p.y-app.mouse.y)>6) app.quit=true;
         }
         break;
@@ -146,7 +148,8 @@ LRESULT CALLBACK saverProc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(full && ((wp&0xFFF0)==SC_SCREENSAVE || (wp&0xFFF0)==SC_CLOSE)) return 0;
         break;
     case WM_DISPLAYCHANGE:
-        if(full) app.quit=true;
+        // A monitor came, went or turned. The scene moves over to fit.
+        if(full) {app.moved=true; app.settled=app.elapsed()+2;}
         break;
     case WM_POWERBROADCAST:
         if(wp==PBT_POWERSETTINGCHANGE) {
@@ -181,6 +184,7 @@ void registerClasses() {
     c.hInstance=app.instance;
     c.lpszClassName="FishScreensaver";
     RegisterClassA(&c);
+    // For blanking the screen when OpenGL can't start.
     c.style=0;
     c.hbrBackground=static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     c.lpszClassName="FishScreensaverBlank";
@@ -233,36 +237,22 @@ void destroyContext() {
     app.dc=nullptr;
 }
 
-struct Monitor {RECT r; bool primary;};
-
-BOOL CALLBACK addMonitor(HMONITOR m,HDC,LPRECT,LPARAM list) {
+BOOL CALLBACK addMonitor(HMONITOR m,HDC,LPRECT,LPARAM all) {
     MONITORINFO info{};
     info.cbSize=sizeof info;
-    if(GetMonitorInfoA(m,&info))
-        reinterpret_cast<std::vector<Monitor>*>(list)->push_back({info.rcMonitor,(info.dwFlags&MONITORINFOF_PRIMARY)!=0});
+    RECT *area=reinterpret_cast<RECT*>(all);
+    if(GetMonitorInfoA(m,&info)) {
+        const RECT before=*area;
+        UnionRect(area,&before,&info.rcMonitor);
+    }
     return TRUE;
 }
 
-// The scene spans the primary monitor and its closest neighbour, as on Linux.
-// Any other monitors are blacked out.
-RECT chooseArea(std::vector<RECT>& others) {
-    std::vector<Monitor> list;
-    EnumDisplayMonitors(nullptr,nullptr,addMonitor,reinterpret_cast<LPARAM>(&list));
-    if(list.empty()) return {0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN)};
-    size_t first=0;
-    for(size_t i=0;i<list.size();++i) if(list[i].primary) first=i;
-    const RECT a=list[first].r;
-    long best=0;
-    int second=-1;
-    for(size_t i=0;i<list.size();++i) if(i!=first) {
-        const RECT b=list[i].r;
-        long dx=2*(b.left-a.left)+(b.right-b.left)-(a.right-a.left);
-        long dy=2*(b.top-a.top)+(b.bottom-b.top)-(a.bottom-a.top);
-        if(second<0 || dx*dx+dy*dy<best) {second=int(i); best=dx*dx+dy*dy;}
-    }
-    RECT area=a;
-    if(second>=0) UnionRect(&area,&a,&list[second].r);
-    for(size_t i=0;i<list.size();++i) if(i!=first && int(i)!=second) others.push_back(list[i].r);
+// The scene spans every monitor, however they are arranged, as on Linux.
+RECT chooseArea() {
+    RECT area{0,0,0,0};
+    EnumDisplayMonitors(nullptr,nullptr,addMonitor,reinterpret_cast<LPARAM>(&area));
+    if(IsRectEmpty(&area)) return {0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN)};
     return area;
 }
 
@@ -312,13 +302,7 @@ int runSaver(HWND parent,const Capture& capture) {
         if(auto set=reinterpret_cast<SetContext>(reinterpret_cast<void(*)()>(GetProcAddress(user,"SetProcessDpiAwarenessContext"))))
             set(reinterpret_cast<HANDLE>(-4)); // per monitor, version 2
         else SetProcessDPIAware();
-        std::vector<RECT> others;
-        area=chooseArea(others);
-        for(const RECT& r:others) {
-            HWND b=CreateWindowExA(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,"FishScreensaverBlank",SAVER_NAME,WS_POPUP|WS_VISIBLE,
-                                   r.left,r.top,r.right-r.left,r.bottom-r.top,nullptr,nullptr,app.instance,nullptr);
-            if(b) app.blanks.push_back(b);
-        }
+        area=chooseArea();
         app.gl=CreateWindowExA(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,"FishScreensaver",SAVER_NAME,WS_POPUP,
                                area.left,area.top,area.right-area.left,area.bottom-area.top,
                                nullptr,nullptr,app.instance,nullptr);
@@ -331,9 +315,10 @@ int runSaver(HWND parent,const Capture& capture) {
                                nullptr,nullptr,app.instance,nullptr);
     }
     if(!app.gl) return 1;
-    const int w=area.right-area.left,h=area.bottom-area.top;
+    int w=area.right-area.left,h=area.bottom-area.top;
     HPOWERNOTIFY power=nullptr;
     std::unique_ptr<Scene> scene;
+    Pace pace;
     try {
         createContext();
         glClearColor(0,0,0,1);
@@ -377,12 +362,19 @@ int runSaver(HWND parent,const Capture& capture) {
         }
     }
     bool night=settings.night();
-    if(scene) scene->setNight(night,true);
+    // Lights a new scene, and picks the resolution to draw it at.
+    auto ready=[&] {
+        scene->setNight(night,true);
+        const float scale=pace.init(w,h,int(settings.fps));
+        if(scale<1) scene->setScale(scale);
+    };
+    if(scene) ready();
     timeBeginPeriod(1);
     const auto tick=std::chrono::duration_cast<Clock::duration>(Seconds(1./settings.fps));
     const auto start=Clock::now();
     auto deadline=start;
     double nextClock=10;
+    double missed=0; // the scene's clock stops while the monitors are off
     while(!app.quit) {
         pump();
         if(app.quit) break;
@@ -393,16 +385,45 @@ int runSaver(HWND parent,const Capture& capture) {
             nextClock=t+10;
             night=settings.night();
         }
+        if(app.moved) {
+            app.moved=false;
+            const RECT next=chooseArea();
+            if(!EqualRect(&next,&area)) {
+                area=next;
+                w=area.right-area.left; h=area.bottom-area.top;
+                SetWindowPos(app.gl,HWND_TOPMOST,area.left,area.top,w,h,SWP_NOACTIVATE);
+                if(scene) {
+                    // Build the scene again to fit, in a new context.
+                    scene.reset();
+                    destroyContext();
+                    try {
+                        createContext();
+                        scene.reset(new Scene(w,h));
+                    } catch(const std::exception&) {break;}
+                    ready();
+                }
+                deadline=Clock::now();
+                missed=Seconds(deadline-start).count();
+                continue;
+            }
+        }
         if(!scene || app.paused || now<deadline) {
             DWORD wait=250;
             if(scene && !app.paused)
                 wait=DWORD(std::ceil(std::chrono::duration<double,std::milli>(deadline-now).count()));
             MsgWaitForMultipleObjects(0,nullptr,FALSE,wait,QS_ALLINPUT);
+            if(app.paused) {
+                deadline=Clock::now();
+                missed+=Seconds(deadline-now).count();
+            }
             continue;
         }
         scene->setNight(night);
-        scene->render(t);
+        pace.begin();
+        scene->render(t-missed);
+        pace.end();
         SwapBuffers(app.dc);
+        if(pace.update(t)) scene->setScale(pace.scale);
         deadline+=tick;
         if(deadline<=now) deadline=now+tick;
     }
@@ -411,7 +432,6 @@ int runSaver(HWND parent,const Capture& capture) {
     scene.reset();
     destroyContext();
     if(app.gl) DestroyWindow(app.gl);
-    for(HWND b:app.blanks) DestroyWindow(b);
     return 0;
 }
 

@@ -100,12 +100,20 @@ uniform sampler2DShadow shadowTex;
 uniform sampler3D noiseTex;
 uniform sampler2D sceneTex0;
 uniform sampler2D sceneTex1;
+uniform sampler2D detailTex;
 const float PI=3.14159265;
 float sat(float x) {return clamp(x,0.,1.);}
 float hash11(float p) {p=fract(p*.1031); p*=p+33.33; p*=p+p; return fract(p);}
 float hash12(vec2 p) {vec3 q=fract(p.xyx*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z);}
 vec2 hash22(vec2 p) {vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973)); q+=dot(q,q.yzx+33.33); return fract((q.xx+q.yz)*q.zy);}
 float ign(vec2 f) {return fract(52.9829189*fract(dot(f,vec2(.06711056,.00583715))));}
+// Ordered dither in 8x8 cells, 0 to 1, for the marches that Pipeline::volume
+// smooths. Every 4x4 part of a cell already has sixteen even steps.
+float cell(vec2 f) {
+    ivec2 p=ivec2(f), q=p&3, b=(p>>2)&1;
+    int a=q.x^q.y, fine=(b.x^b.y)<<1|b.y;
+    return (float((a&1)<<3|(q.y&1)<<2|(a&2)|(q.y&2)>>1)+(float(fine)+.5)/4.)/16.;
+}
 float fbm3(vec3 p) {
     vec4 a=texture(noiseTex,p), b=texture(noiseTex,p*2.03+.37);
     return a.r*.5+a.g*.25+b.g*.15+b.b*.1;
@@ -203,11 +211,10 @@ struct Shader {
         GLuint lights=glGetUniformBlockIndex(id,"Lights");
         if(lights!=GL_INVALID_INDEX) glUniformBlockBinding(id,lights,1);
         const char* samplers[]={"causticTex","shadowTex","noiseTex","sceneTex0","sceneTex1",
-                                "hdrTex","depthTex","bloomTex","volTex","src"};
-        const int units[]={0,1,2,3,4,5,6,7,8,9};
-        for(int i=0;i<10;++i) {
+                                "hdrTex","depthTex","bloomTex","volTex","src","detailTex","colorTex"};
+        for(int i=0;i<int(sizeof(samplers)/sizeof(*samplers));++i) {
             GLint l=glGetUniformLocation(id,samplers[i]);
-            if(l>=0) glUniform1i(l,units[i]);
+            if(l>=0) glUniform1i(l,i);
         }
     }
     // Common header + scene environment + defines + body.
@@ -236,10 +243,35 @@ static GLuint makeTexture2D(unsigned unit,int w,int h,GLenum internal,GLenum for
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,mips?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
     if(mips) {
         glGenerateMipmap(GL_TEXTURE_2D);
-        glTexParameterf(GL_TEXTURE_2D,0x84FE /*MAX_ANISOTROPY*/,8.f);
+        filterSlopes();
     }
     return t;
 }
+
+// Draw a pattern once into a tiling texture, to look up instead of computing it
+// for every pixel of every frame. The shader is given uv over the whole tile.
+[[maybe_unused]] static GLuint bakeTexture(unsigned unit,int size,const Shader& pattern,GLuint anyVAO) {
+    GLuint t=makeTexture2D(unit,size,size,GL_RGBA8,GL_RGBA,GL_UNSIGNED_BYTE,nullptr,GL_REPEAT,false), fbo;
+    glGenFramebuffers(1,&fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,t,0);
+    glViewport(0,0,size,size);
+    glDisable(GL_DEPTH_TEST);
+    pattern.use();
+    glBindVertexArray(anyVAO);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glDeleteFramebuffers(1,&fbo);
+    glActiveTexture(GL_TEXTURE0+unit);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    filterSlopes();
+    return t;
+}
+
+// Light is kept in packed 11 and 10 bit floats: half the memory traffic of 16
+// bit channels, and finer than the display after the dither in the last pass.
+constexpr GLenum HDR=0x8C3A; // GL_R11F_G11F_B10F
 
 // Shared lookup textures: the precomputed caustics map and a tiling noise volume.
 static void commonTextures() {
@@ -277,6 +309,15 @@ static void commonTextures() {
     glGenerateMipmap(GL_TEXTURE_3D);
 }
 
+// The vertical field of view for a window of any shape. Scenes are composed for
+// 16:9. A tall window opens the view so it isn't a slit, and a very wide one
+// narrows it so fish near the ends aren't stretched.
+inline float fitFov(float degrees,float aspect) {
+    const float rad=pi/180;
+    float half=std::min(tanf(degrees*.5f*rad),tanf(53*rad)/aspect);
+    return 2*atanf(std::max(half,std::min(tanf(20*rad)/aspect,tanf(33*rad))));
+}
+
 struct Camera {
     V pos{0,0,0}, fwd{0,0,1}, up{0,1,0}, right{1,0,0};
     float fovy=.62f, aspect=1, near=.05f, far=80;
@@ -289,6 +330,17 @@ struct Camera {
         proj=perspective(fovy,aspect,near,far);
         viewProj=proj*view;
     }
+    // Half the width and height of the view at a distance.
+    float halfWidth(float z) const {return z*tanf(fovy*.5f)*aspect;}
+    float halfHeight(float z) const {return z*tanf(fovy*.5f);}
+    // True if a ball is at least partly in view.
+    bool sees(V p,float r) const {
+        V d=p-pos;
+        float z=dot(d,fwd);
+        if(z<-r || z>far+r) return false;
+        float t=tanf(fovy*.5f), a=t*aspect;
+        return fabsf(dot(d,up))<z*t+r*sqrtf(1+t*t) && fabsf(dot(d,right))<z*a+r*sqrtf(1+a*a);
+    }
 };
 
 struct ShadowMap {
@@ -300,7 +352,7 @@ struct ShadowMap {
         glGenTextures(1,&tex);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D,tex);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,size,size,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT16,size,size,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_SHORT,nullptr);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
@@ -317,9 +369,10 @@ struct ShadowMap {
             throw std::runtime_error("Unable to allocate a shadow map.");
         glBindFramebuffer(GL_FRAMEBUFFER,0);
     }
-    void init(int n) {
+    // Pass still=false when nothing in the scene is static, to skip the cache.
+    void init(int n,bool still=true) {
         size=n;
-        depthTarget(n,cacheTex,cacheFBO,false);
+        if(still) depthTarget(n,cacheTex,cacheFBO,false);
         depthTarget(n,tex,fbo,true);
     }
     // An orthographic view looking down the light direction, covering a box.
@@ -338,6 +391,12 @@ struct ShadowMap {
         return true;
     }
     void beginDynamic() {
+        if(!cacheFBO) {
+            glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+            glViewport(0,0,size,size);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            return;
+        }
         glBindFramebuffer(GL_READ_FRAMEBUFFER,cacheFBO);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);
         glBlitFramebuffer(0,0,size,size,0,0,size,size,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
@@ -374,6 +433,56 @@ struct FrameUniforms {
         glBufferSubData(GL_UNIFORM_BUFFER,0,sizeof(FrameBlock),&d);
     }
 };
+
+#ifdef REEF_TEST
+// Test builds: GPU time between marks, averaged over a run. GPUMARKS=1 prints it.
+struct GpuMarks {
+    static constexpr int ring=6,most=24;
+    GLuint query[ring][most]={};
+    const char* label[ring][most]={};
+    int used[ring]={},frame=0,frames=0;
+    double sum[most]={};
+    const char* names[most]={};
+    int count=0;
+    const bool on=getenv("GPUMARKS")!=nullptr;
+    void begin() {
+        if(!on) return;
+        int r=++frame%ring;
+        if(!query[r][0]) glGenQueries(most,query[r]);
+        else if(frame>2*ring) {
+            GLuint64 last=0;
+            for(int i=0;i<used[r];++i) {
+                GLuint64 t; glGetQueryObjectui64v(query[r][i],GL_QUERY_RESULT,&t);
+                if(i) {
+                    int k=0; while(k<count && strcmp(names[k],label[r][i])) ++k;
+                    if(k==count && count<most) names[count++]=label[r][i];
+                    if(k<most) sum[k]+=(t-last)*1e-6;
+                }
+                last=t;
+            }
+            ++frames;
+        }
+        used[r]=0;
+        mark("start");
+    }
+    void mark(const char* name) {
+        if(!on) return;
+        int r=frame%ring;
+        if(used[r]>=most) return;
+        label[r][used[r]]=name;
+        glQueryCounter(query[r][used[r]++],GL_TIMESTAMP);
+    }
+    ~GpuMarks() {
+        for(int k=0;k<count;++k) fprintf(stderr,"  %-12s %7.3f ms\n",names[k],sum[k]/std::max(1,frames));
+    }
+};
+inline GpuMarks gpu;
+#define GPU_FRAME() gpu.begin()
+#define GPU_MARK(name) gpu.mark(name)
+#else
+#define GPU_FRAME()
+#define GPU_MARK(name)
+#endif
 
 struct Grade {
     float exposure=1, bloom=.05f, vignette=.25f, saturation=1;
@@ -423,19 +532,53 @@ void main() {
     pixel=vec4(c/16.,1.);
 }
 )glsl";
-constexpr auto volComposeFS=R"glsl(#version 330 core
+// Smooths a dithered march along one axis. The alpha channel holds the distance
+// marched, so that light doesn't spread around the outlines of things.
+constexpr auto volSmoothFS=R"glsl(#version 330 core
+uniform sampler2D volTex;
+uniform vec2 axis;
+out vec4 pixel;
+void main() {
+    ivec2 at=ivec2(gl_FragCoord.xy), last=textureSize(volTex,0)-1, step=ivec2(axis)*2;
+    vec4 mid=texelFetch(volTex,at,0);
+    vec3 c=mid.rgb*2.;
+    float sum=2.;
+    for(int i=-2;i<=2;++i) if(i!=0) {
+        vec4 s=texelFetch(volTex,clamp(at+step*i,ivec2(0),last),0);
+        float r=8.*(s.a-mid.a)/max(min(s.a,mid.a),.1);
+        r*=r;
+        float w=(abs(i)==2?1.:2.)/(1.+r*r);
+        c+=s.rgb*w; sum+=w;
+    }
+    pixel=vec4(c/sum,mid.a);
+}
+)glsl";
+// Average a 4x4 dither cell with four bilinear reads at the low resolution.
+// These boxes are centred on texel corners. Shift back when interpolating.
+constexpr auto volBoxFS=R"glsl(#version 330 core
 uniform sampler2D volTex;
 uniform vec2 texel;
 in vec2 uv;
 out vec4 pixel;
 void main() {
-    // A 6x6 texel Gaussian from nine bilinear taps hides the march dither.
-    vec3 c=vec3(0.);
-    for(int y=-1;y<=1;++y) for(int x=-1;x<=1;++x) {
-        float w=(x==0?.38:.31)*(y==0?.38:.31);
-        c+=texture(volTex,uv+texel*vec2(x,y)*1.6).rgb*w;
-    }
-    pixel=vec4(c,0.);
+    vec2 a=uv-texel*.5, b=uv+texel*1.5;
+    pixel=.25*(texture(volTex,a)+texture(volTex,b)+texture(volTex,vec2(a.x,b.y))+texture(volTex,vec2(b.x,a.y)));
+}
+)glsl";
+constexpr auto volComposeFS=R"glsl(#version 330 core
+uniform sampler2D volTex;
+uniform sampler2DMS colorTex;
+uniform int samples;
+uniform vec2 texel;
+in vec2 uv;
+out vec4 pixel;
+void main() {
+    vec3 c=texture(volTex,uv-texel*.5).rgb;
+    // Gather covered samples and add the scattered light in the same pass.
+    ivec2 pos=ivec2(gl_FragCoord.xy);
+    vec3 lit=texelFetch(colorTex,pos,0).rgb;
+    for(int k=1;k<samples;++k) lit+=texelFetch(colorTex,pos,k).rgb;
+    pixel=vec4(c+lit/float(samples),1.);
 }
 )glsl";
 constexpr auto composeFS=R"glsl(#version 330 core
@@ -444,6 +587,7 @@ uniform sampler2D bloomTex;
 uniform vec4 grade0; // exposure, bloom, vignette, saturation
 uniform vec4 grade1; // tint, contrast
 uniform vec2 frame;  // aspect, time
+uniform float sharp; // > 0 when the image is drawn smaller than the window
 in vec2 uv;
 out vec4 pixel;
 vec3 aces(vec3 x) {
@@ -457,6 +601,14 @@ vec3 aces(vec3 x) {
 float ign(vec2 f) {return fract(52.9829189*fract(dot(f,vec2(.06711056,.00583715))));}
 void main() {
     vec3 c=texture(hdrTex,uv).rgb;
+    if(sharp>0.) {
+        // Restore some of the edge contrast lost in scaling, without ringing.
+        vec2 t=1./vec2(textureSize(hdrTex,0));
+        vec3 n=texture(hdrTex,uv+vec2(0,t.y)).rgb, s=texture(hdrTex,uv-vec2(0,t.y)).rgb;
+        vec3 e=texture(hdrTex,uv+vec2(t.x,0)).rgb, w=texture(hdrTex,uv-vec2(t.x,0)).rgb;
+        vec3 lo=min(c,min(min(n,s),min(e,w))), hi=max(c,max(max(n,s),max(e,w)));
+        c=clamp(c+(c*4.-n-s-e-w)*sharp,lo,hi);
+    }
     vec3 b=texture(bloomTex,uv).rgb;
     c=mix(c,b,grade0.y);
     c*=grade0.x*grade1.rgb;
@@ -473,61 +625,90 @@ void main() {
 )glsl";
 
 class Pipeline {
-public:
-    int W=0,H=0,samples=4;
-    GLuint msFBO=0,msColor=0,msDepth=0,resFBO=0,hdrTex=0,depthTex=0,volFBO=0,volTex=0,quadVAO=0;
-    int vw=0,vh=0;
-    std::vector<GLuint> bloomFBO,bloomTex;
-    std::vector<int> bw,bh;
-    Shader down,up,compose,volCompose;
-    void init(int w,int h) {
-        W=w; H=h;
-        GLint maxSamples=0;
-        glGetIntegerv(GL_MAX_SAMPLES,&maxSamples);
-        samples=std::min(4,std::max(1,int(maxSamples)));
+    void allocate() {
         glGenFramebuffers(1,&msFBO);
         glBindFramebuffer(GL_FRAMEBUFFER,msFBO);
-        glGenRenderbuffers(1,&msColor);
-        glBindRenderbuffer(GL_RENDERBUFFER,msColor);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER,samples,GL_RGBA16F,W,H);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,msColor);
-        glGenRenderbuffers(1,&msDepth);
-        glBindRenderbuffer(GL_RENDERBUFFER,msDepth);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER,samples,GL_DEPTH_COMPONENT24,W,H);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,msDepth);
+        // Read the samples in place: the light march only needs depth at its
+        // own resolution. No full-size depth copy or separate colour resolve.
+        GLint colour=1,deep=1;
+        glGetIntegerv(GL_MAX_COLOR_TEXTURE_SAMPLES,&colour);
+        glGetIntegerv(GL_MAX_DEPTH_TEXTURE_SAMPLES,&deep);
+        const int wanted=std::max(1,std::min({2,int(colour),int(deep)}));
+        auto attach=[&](GLuint& tex,int unit,GLenum format,GLenum slot) {
+            glGenTextures(1,&tex);
+            glActiveTexture(GL_TEXTURE0+unit);
+            glBindTexture(GL_TEXTURE_2D_MULTISAMPLE,tex);
+            glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE,wanted,format,W,H,GL_TRUE);
+            glFramebufferTexture2D(GL_FRAMEBUFFER,slot,GL_TEXTURE_2D_MULTISAMPLE,tex,0);
+        };
+        attach(msDepth,6,GL_DEPTH_COMPONENT24,GL_DEPTH_ATTACHMENT);
+        attach(msColor,11,HDR,GL_COLOR_ATTACHMENT0);
+        // Some drivers round two samples up to four.
+        glGetTexLevelParameteriv(GL_TEXTURE_2D_MULTISAMPLE,0,GL_TEXTURE_SAMPLES,&samples);
         if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
             throw std::runtime_error("Unable to allocate the multisampled frame buffer.");
-        hdrTex=makeTexture2D(5,W,H,GL_RGBA16F,GL_RGBA,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
-        depthTex=makeTexture2D(6,W,H,GL_DEPTH_COMPONENT24,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr,GL_CLAMP_TO_EDGE,false);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        hdrTex=makeTexture2D(5,W,H,HDR,GL_RGB,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
         glGenFramebuffers(1,&resFBO);
         glBindFramebuffer(GL_FRAMEBUFFER,resFBO);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,hdrTex,0);
-        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depthTex,0);
         if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
             throw std::runtime_error("Unable to allocate the HDR frame buffer.");
-        vw=(W+1)/2; vh=(H+1)/2;
-        volTex=makeTexture2D(8,vw,vh,GL_RGBA16F,GL_RGBA,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
-        glGenFramebuffers(1,&volFBO);
-        glBindFramebuffer(GL_FRAMEBUFFER,volFBO);
-        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,volTex,0);
+        // Shafts of light are soft, so a quarter of the resolution is plenty.
+        vw=(W+3)/4; vh=(H+3)/4;
+        glGenFramebuffers(2,volFBO);
+        for(int i=0;i<2;++i) {
+            volTex[i]=makeTexture2D(8,vw,vh,GL_RGBA16F,GL_RGBA,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
+            glBindFramebuffer(GL_FRAMEBUFFER,volFBO[i]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,volTex[i],0);
+        }
         int w2=W,h2=H;
         for(int i=0;i<7 && w2>8 && h2>8;++i) {
             w2=(w2+1)/2; h2=(h2+1)/2;
-            GLuint t=makeTexture2D(7,w2,h2,GL_R11F_G11F_B10F,GL_RGB,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
+            GLuint t=makeTexture2D(7,w2,h2,HDR,GL_RGB,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
             GLuint f; glGenFramebuffers(1,&f);
             glBindFramebuffer(GL_FRAMEBUFFER,f);
             glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,t,0);
             bloomTex.push_back(t); bloomFBO.push_back(f); bw.push_back(w2); bh.push_back(h2);
         }
         glBindFramebuffer(GL_FRAMEBUFFER,0);
+    }
+    void release() {
+        const GLuint frames[]={msFBO,resFBO,volFBO[0],volFBO[1]};
+        const GLuint maps[]={msColor,msDepth,hdrTex,volTex[0],volTex[1]};
+        glDeleteFramebuffers(4,frames);
+        glDeleteTextures(5,maps);
+        glDeleteFramebuffers(int(bloomFBO.size()),bloomFBO.data());
+        glDeleteTextures(int(bloomTex.size()),bloomTex.data());
+        bloomFBO.clear(); bloomTex.clear(); bw.clear(); bh.clear();
+    }
+public:
+    // W x H is the size the scene is drawn at; the window is outW x outH.
+    int W=0,H=0,outW=0,outH=0,samples=2;
+    GLuint msFBO=0,msColor=0,msDepth=0,resFBO=0,hdrTex=0,volFBO[2]{},volTex[2]{},quadVAO=0;
+    int vw=0,vh=0;
+    std::vector<GLuint> bloomFBO,bloomTex;
+    std::vector<int> bw,bh;
+    Shader down,up,compose,volSmooth,volBox,volCompose;
+    void init(int w,int h) {
+        outW=w; outH=h;
+        setScale(Pace::initial(w,h));
         std::string v=std::string("#version 330 core\n")+fullscreenVS;
         down.build(v,downFS,"bloom down");
         up.build(v,upFS,"bloom up");
         compose.build(v,composeFS,"compose");
+        volSmooth.build(v,volSmoothFS,"volume smooth");
+        volBox.build(v,volBoxFS,"volume filter");
         volCompose.build(v,volComposeFS,"volume compose");
         glGenVertexArrays(1,&quadVAO);
+    }
+    // Draws at a fraction of the window's size, for slow GPUs and huge screens.
+    void setScale(float s) {
+        s=std::clamp(s,0.f,1.f);
+        int w=std::max(16,int(outW*s+.5f)), h=std::max(16,int(outH*s+.5f));
+        if(w==W && h==H) return;
+        if(msFBO) release();
+        W=w; H=h;
+        allocate();
     }
     void fullscreen() const {
         glBindVertexArray(quadVAO);
@@ -539,27 +720,50 @@ public:
         glDepthMask(GL_TRUE);
         glClear(GL_DEPTH_BUFFER_BIT);
     }
-    void resolve() const {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER,msFBO);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,resFBO);
-        glBlitFramebuffer(0,0,W,H,0,0,W,H,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
-    }
-    // Half-resolution light scattering, added to the resolved image.
-    void volume(const Shader& program) const {
-        glDisable(GL_DEPTH_TEST);
+    // Runs a background shader only where nothing has been drawn yet.
+    void behind(const Shader& program) const {
         glDepthMask(GL_FALSE);
-        glBindFramebuffer(GL_FRAMEBUFFER,volFBO);
-        glViewport(0,0,vw,vh);
+        glDepthFunc(GL_LEQUAL);
         program.use();
         fullscreen();
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+    }
+    // Low-resolution light scattering, added to the resolved image. A dithered
+    // program writes the distance it marched to alpha, and gets smoothed.
+    void volume(const Shader& program,bool dithered=true) const {
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glViewport(0,0,vw,vh);
+        glActiveTexture(GL_TEXTURE8);
+        glBindTexture(GL_TEXTURE_2D,volTex[1]);
+        glBindFramebuffer(GL_FRAMEBUFFER,volFBO[0]);
+        program.use();
+        fullscreen();
+        glBindTexture(GL_TEXTURE_2D,volTex[0]);
+        if(dithered) {
+            volSmooth.use();
+            volSmooth.set("axis",1.f,0.f);
+            glBindFramebuffer(GL_FRAMEBUFFER,volFBO[1]);
+            fullscreen();
+            volSmooth.set("axis",0.f,1.f);
+            glBindTexture(GL_TEXTURE_2D,volTex[1]);
+            glBindFramebuffer(GL_FRAMEBUFFER,volFBO[0]);
+            fullscreen();
+            glBindTexture(GL_TEXTURE_2D,volTex[0]);
+        }
+        volBox.use();
+        volBox.set("texel",1.f/vw,1.f/vh);
+        glBindFramebuffer(GL_FRAMEBUFFER,volFBO[1]);
+        fullscreen();
+        glBindTexture(GL_TEXTURE_2D,volTex[1]);
         glBindFramebuffer(GL_FRAMEBUFFER,resFBO);
         glViewport(0,0,W,H);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_ONE,GL_ONE);
         volCompose.use();
+        volCompose.set("samples",samples);
         volCompose.set("texel",1.f/vw,1.f/vh);
         fullscreen();
-        glDisable(GL_BLEND);
     }
     void present(const Grade& g,double t) {
         glDisable(GL_DEPTH_TEST);
@@ -590,7 +794,7 @@ public:
         }
         glDisable(GL_BLEND);
         glBindFramebuffer(GL_FRAMEBUFFER,0);
-        glViewport(0,0,W,H);
+        glViewport(0,0,outW,outH);
         compose.use();
         glActiveTexture(GL_TEXTURE7);
         glBindTexture(GL_TEXTURE_2D,bloomTex[0]);
@@ -598,6 +802,7 @@ public:
         float levels=float(bloomTex.size());
         compose.set("grade0",g.exposure,g.bloom/levels*1.6f,g.vignette,g.saturation);
         compose.set("grade1",g.tint.x,g.tint.y,g.tint.z,g.contrast);
+        compose.set("sharp",W<outW?.12f+.1f*(1-float(W)/outW):0.f);
         compose.set("frame",float(W)/H,float(fmod(t,100.)));
         fullscreen();
         glDepthMask(GL_TRUE);

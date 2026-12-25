@@ -3,17 +3,11 @@
 #else
 .section .rodata
 #endif
-.global reef_begin, reef_end, fish_begin, fish_end, light_begin, lily_begin, lily_end, art_end
+.global fish_begin, fish_end, light_begin, art_end
 .balign 4096
-reef_begin:
-.incbin "art/pond.png"
-reef_end:
 fish_begin:
 .incbin "art/koi.png"
 fish_end:
-lily_begin:
-.incbin "art/lilies.png"
-lily_end:
 .balign 16
 light_begin:
 .incbin "build/light.bin"

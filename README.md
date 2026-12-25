@@ -1,6 +1,6 @@
 # 3D screensavers
 
-Seven animated underwater scenes for Linux and Windows, drawn with OpenGL. Each comes in a day and a night version.
+Ten animated underwater scenes for Linux and Windows, drawn with OpenGL. Each comes in a day and a night version.
 
 Download the Linux or Windows zip from the [latest release](../../releases/latest) and unpack it, or [build from source](#source-and-diagnostics).
 
@@ -15,12 +15,19 @@ On Linux, open any of the following executables directly from your file manager.
 | Californian kelp forest with garibaldi, sheephead, kelp bass, señoritas, a giant sea bass, blacksmith and jacks | `KelpForest` | `KelpForest-Night` |
 | Deep sea: anglerfish, viperfish, hatchetfish, lanternfish and glowing jellies. Day is the twilight zone; night is the midnight zone, lit only by the animals | `DeepSea` | `DeepSea-Night` |
 | Trout stream: rainbow and brown trout and grayling holding in the current, minnows, weed and drifting leaves | `TroutStream` | `TroutStream-Night` |
+| Shipwreck: a goliath grouper, barracuda, spadefish, snappers and silversides in and around a wooden hull | `Shipwreck` | `Shipwreck-Night` |
+| Manta reef: manta rays, whitetip sharks, fusiliers, anthias and cleaner wrasse around a coral pinnacle | `MantaReef` | `MantaReef-Night` |
+| Mangrove lagoon: archerfish, silver moonies, young snappers and a barracuda among the prop roots | `Mangrove` | `Mangrove-Night` |
 
-Each scene spans the primary monitor and its nearest neighbour as one continuous view. With only one monitor connected, the scene uses that display. The program exits when the screen goes to sleep or the display layout changes.
+Everything in the scenes is modelled in three dimensions: there are no background pictures. The camera drifts slowly, so near and far objects move against each other.
+
+Each scene spans every connected monitor as one continuous view, whatever their number, shape or arrangement: wide, square, portrait or a mixture. When a monitor is added, removed or turned, the scene is built again to fit. The program exits when the screen goes to sleep.
+
+The scenes also adapt to the graphics card. They start at the desktop resolution, capped at 8.4 million pixels and the card's size limits. If a frame takes too long, the scene can drop to half the desktop width and height, or lower if the initial cap requires it. The image always fills the screen. When there is time to spare the resolution goes back up.
 
 ## Installing as a screensaver
 
-The seven scenes can also be your screensaver: Fish Tank, Koi Pond, Reef 3D, Open Ocean, Kelp Forest, Deep Sea and Trout Stream. Installed scenes follow the clock, with day from 6 am and night from 7 pm.
+All ten scenes can also be your screensaver. Installed scenes follow the clock, with day from 6 am and night from 7 pm.
 
 ### Linux Mint
 
@@ -30,7 +37,7 @@ Run `Linux/install.sh`. It installs for your user only, needs no password and ch
 - **MATE and Xfce:** the scenes are listed in Screensaver Preferences.
 - **xscreensaver:** the installer adds the scenes to the top of the list in `~/.xscreensaver` and keeps the old file as `~/.xscreensaver.before-fish`. If you have never opened xscreensaver-settings, open and close it once, then run the installer again.
 
-Under Cinnamon a scene spans two monitors, as when started directly. MATE, Xfce and xscreensaver run a separate copy on each monitor.
+Under Cinnamon a scene spans every monitor, as when started directly. MATE, Xfce and xscreensaver run a separate copy on each monitor.
 
 Other screensaver programs can use the executables directly. `--root` draws in the window named by `XSCREENSAVER_WINDOW`, the xscreensaver convention. `--window-id ID` draws in any window, and `--inside TITLE` in the window with that title. `--close-on-input` closes the scene at any key press or mouse movement, even when a screen locker holds the input.
 
@@ -38,28 +45,35 @@ Other screensaver programs can use the executables directly. `--root` draws in t
 
 The `Windows` folder in the Windows zip holds a `.scr` screensaver for each scene. They need 64-bit Windows and a graphics driver with OpenGL 3.3, which NVIDIA, AMD and Intel graphics from roughly the last ten years provide.
 
-- Copy the folder to the Windows PC and double-click `Install.cmd`. Windows asks for permission, since screensavers live in the System32 folder. The script copies all seven there and opens Screen Saver Settings, where you pick one. `Uninstall.cmd` removes them.
+- Copy the folder to the Windows PC and double-click `Install.cmd`. Windows asks for permission, since screensavers live in the System32 folder. The script copies all ten there and opens Screen Saver Settings, where you pick one. `Uninstall.cmd` removes them.
 - Without administrator access, right-click one `.scr` file and choose **Install** instead.
 - **Settings…** chooses the lighting (follow the clock, always day or always night) and the frame rate. The choice is kept for each scene.
-- As on Linux, the scene spans the primary monitor and its nearest neighbour, and any other monitors go black. Drawing stops while the monitors are off.
+- As on Linux, the scene spans every monitor and adapts when they change. Drawing stops while the monitors are off.
 
 These were tested under Wine on Linux, but not yet on a Windows PC. Windows may warn that they come from an unknown publisher, because they aren't signed.
 
 Rebuild them with `make -C source -j4 windows`. This needs the MinGW-w64 cross-compiler (`sudo apt install g++-mingw-w64-x86-64`). The Windows front end is [source/win32/saver.cpp](source/win32/saver.cpp); the scenes are the same as on Linux.
 
+## Fish Tank, Koi Pond and Reef 3D
+
+The plants, driftwood, stones, corals and flowers are 3D geometry generated at startup. The tank has a planted carpet, thickets and mossy wood in front of a real back wall, and the water's surface shows its rippling underside. The reef runs on into the distance until the blue hides it. The pond has a silty bottom with stones and weed, and mossy boulders and sedge on its banks. Only the skins of the fish are painted, and they are wrapped around 3D bodies.
+
+- Movement: the fish steer clear of the shape of everything planted or built around them. They visit feeding places, swim in bursts and glides, turn with their whole body and keep out of each other's way. The small ones shoal, and alarm spreads through them as a wave. Koi bend along their path, pass above and below each other, shelter under the lily pads and rise to feed.
+- Light: the fish, plants and stones cast shadows, and the moving surface makes caustics.
+
 ## Procedural scenes
 
-Open Ocean, Kelp Forest, Deep Sea and Trout Stream contain no artwork. Every fish, plant, stone and jelly is 3D geometry generated at startup, and the camera drifts slowly so near and far objects move against each other. Each fish is built from a side profile with separate fins and eyes, and its body bends with a travelling swimming wave. Its markings are painted procedurally.
+Open Ocean, Kelp Forest, Deep Sea, Trout Stream, Shipwreck, Manta Reef and Mangrove contain no artwork at all. Every fish, plant, stone and jelly is 3D geometry generated at startup. Each fish is built from a side profile with separate fins and eyes, and its body bends with a travelling swimming wave. Its markings are painted procedurally.
 
 - Light: sunlight through the moving surface makes caustics on the bed and shafts in the water, with shadows from the kelp, rocks and fish. Looking up shows Snell's window. In Trout Stream, the underside of the surface also mirrors the stream bed.
-- Behaviour: the sardines mill and scatter when a hunter strikes. In Trout Stream the fish swim against the current to hold station, and the trout dart up to take drifting food. At night in Open Ocean and Kelp Forest, the larger fish leave trails of glowing plankton.
+- Movement: the fish know the shape of what is around them. They look ahead, choose a way round or through, and tour the features of the scene, circling a rock or a mast before moving on. They swim in bursts and glides, bank into turns and use their fins to brake and hover. In a shoal each fish follows only its nearest neighbours, so alarm spreads through it as a wave.
+- Behaviour: the sardines mill and scatter when a hunter strikes. In Trout Stream the trout shelter behind boulders, dart out to take drifting food and turn smaller fish out of the best places. In Shipwreck the snappers file through the hull. In Manta Reef the mantas loop backwards to feed and call at the pinnacle to be cleaned. At night in Open Ocean and Kelp Forest, the larger fish leave trails of glowing plankton.
 - Deep Sea: lures, jellies and photophores light their surroundings and glow through the water. Marine snow drifts past, out of focus near the lens.
-- On an RTX 4070 at 5120 × 1440 they take about 5 to 9 ms of GPU time per frame.
 
 ## Controls
 
 - Press **N** to fade between daylight and moonlight.
-- Press **S** in Fish Tank or Reef 3D to call the submarine when it is away. Fish Tank starts its first pass three minutes after launch. In Reef 3D the submarine appears after about 14 seconds. Subsequent passes start three minutes apart and alternate direction. Calling the submarine early restarts the schedule. Koi Pond and the four procedural scenes stay natural, with no submarine.
+- Press **S** in Fish Tank or Reef 3D to call the submarine when it is away. Fish Tank starts its first pass three minutes after launch. In Reef 3D the submarine appears after about 14 seconds. Subsequent passes start three minutes apart and alternate direction. Calling the submarine early restarts the schedule. Koi Pond and the seven procedural scenes stay natural, with no submarine.
 - Press **Esc**, click or move the mouse to exit. Other unused keys also exit.
 
 ## Power use
@@ -70,16 +84,17 @@ The default cap is 30 frames per second. To lower the cap, open a terminal in th
 
 `make -C source -j4` builds every Linux scene into the top folder. `make -C source -j2 tank pond` builds just Fish Tank and Koi Pond. Building requires a C++17 compiler and X11, Xrandr, Xext, OpenGL and libpng development libraries.
 
-Rebuild the four procedural scenes with `make -C source -j4 scenes`. Each scene is a single header in [source/scenes](source/scenes/). They share an engine, a fish builder and the water shading. The diagnostic builds are `build/testocean`, `build/testkelp`, `build/testabyss` and `build/teststream`. Besides `--benchmark`, these accept `--capture SECONDS FILE.png`, which renders one frame at that time to a PNG.
+Rebuild the seven procedural scenes with `make -C source -j4 scenes`. Each scene is a single header in [source/scenes](source/scenes/). They share an engine, a fish builder, navigation and the water shading. The diagnostic builds are `build/testocean`, `build/testkelp`, `build/testabyss`, `build/teststream`, `build/testwreck`, `build/testmanta` and `build/testmangrove`.
 
-Run `make -C source -j2 build/testtank build/testpond` for diagnostics. With a working X display, these commands benchmark rendering offscreen at the detected desktop resolution.
+Build the other three with `make -C source -j3 build/testtank build/testpond build/test3d`. All ten diagnostics need a working X display. Use `--benchmark SECONDS` to measure GPU time at the fixed starting resolution. Add `--paced` to check frame rate and resolution changes instead. Use `--capture SECONDS FILE.png` to save a frame at a particular time.
 
 ```sh
 source/build/testtank --benchmark 30
-source/build/testpond --night --benchmark 30
+source/build/testpond --night --benchmark 30 --paced
+source/build/test3d --capture 4 reef.png
 ```
 
-The [Fish Tank](source/art/tank-prompts.md) and [Koi Pond](source/art/pond-prompts.md) artwork notes link to the original texture sources and include their generation prompts.
+The [Fish Tank](source/art/tank-prompts.md) and [Koi Pond](source/art/pond-prompts.md) artwork notes link to the fish textures and include their generation prompts.
 
 ## Licence
 

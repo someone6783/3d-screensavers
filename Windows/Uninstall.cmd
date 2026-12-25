@@ -7,7 +7,7 @@ if errorlevel 1 (
 )
 set "target=%SystemRoot%\System32"
 if exist "%SystemRoot%\Sysnative" set "target=%SystemRoot%\Sysnative"
-for %%f in (FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream) do (
+for %%f in (FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream Shipwreck MantaReef Mangrove) do (
     if exist "%target%\%%f.scr" del "%target%\%%f.scr"
 )
 reg delete "HKCU\Software\Fish Screensavers" /f >nul 2>&1

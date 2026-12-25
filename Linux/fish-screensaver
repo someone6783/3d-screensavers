@@ -40,6 +40,9 @@ SCENES = [
     ('KelpForest', 'Kelp Forest'),
     ('DeepSea', 'Deep Sea'),
     ('TroutStream', 'Trout Stream'),
+    ('Shipwreck', 'Shipwreck'),
+    ('MantaReef', 'Manta Reef'),
+    ('Mangrove', 'Mangrove'),
 ]
 LIGHTING = [('clock', 'Follow the clock (night from 7 pm to 6 am)'),
             ('day', 'Always day'),

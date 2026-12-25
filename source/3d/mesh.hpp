@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <vector>
 #include "../gl.hpp"
+#include "../pace.hpp"
+#include <cstring>
 
 constexpr float pi=3.14159265f, tau=2*pi;
 struct V {
@@ -62,3 +64,75 @@ static void attrib(int index,int size,int stride,size_t offset,GLenum type=GL_FL
     glEnableVertexAttribArray(index);
     glVertexAttribPointer(index,size,type,type==GL_FLOAT?GL_FALSE:GL_TRUE,stride,reinterpret_cast<void*>(offset));
 }
+
+// Anisotropic filtering helps grazing views of the bed and surface, but
+// is optional on OpenGL 3.3. Check once per texture at setup.
+inline void filterSlopes() {
+    GLint count=0;
+    glGetIntegerv(GL_NUM_EXTENSIONS,&count);
+    for(int i=0;i<count;++i) {
+        auto name=reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS,i));
+        if(!std::strcmp(name,"GL_EXT_texture_filter_anisotropic") || !std::strcmp(name,"GL_ARB_texture_filter_anisotropic")) {
+            GLfloat limit=1;
+            glGetFloatv(0x84FF /*MAX_TEXTURE_MAX_ANISOTROPY*/, &limit);
+            glTexParameterf(GL_TEXTURE_2D,0x84FE /*MAX_ANISOTROPY*/,std::min(8.f,limit));
+            break;
+        }
+    }
+}
+
+// Fine leaves and branches need several samples per pixel, so the picture is
+// drawn into a multisampled buffer and resolved to the window. The size can
+// change at any time, when the governor trades resolution for speed. These GL
+// names live for one context, like the meshes.
+struct ScaledFrame {
+    int width,height,w=0,h=0;
+    GLuint frame[2]={},store[3]={};   // samples and one resolved copy
+    ScaledFrame(int width,int height):width(width),height(height) {resize(Pace::initial(width,height));}
+    bool native() const {return w==width && h==height;}
+    void resize(float scale) {
+        scale=std::clamp(scale,0.f,1.f);
+        int x=std::max(1,int(width*scale+.5f)),y=std::max(1,int(height*scale+.5f));
+        if(x==w && y==h) return;
+        w=x; h=y;
+        if(!frame[0]) {
+            glGenFramebuffers(2,frame);
+            glGenRenderbuffers(3,store);
+        }
+        GLint limit=0;
+        glGetIntegerv(GL_MAX_SAMPLES,&limit);
+        // Two samples smooth the foliage for a third of the cost of four.
+        int samples=std::min(2,int(limit));
+        auto attach=[&](int buffer,int count,GLenum format,GLenum slot,int a,int b) {
+            glBindRenderbuffer(GL_RENDERBUFFER,store[buffer]);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER,count,format,a,b);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,slot,GL_RENDERBUFFER,store[buffer]);
+            if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+                throw std::runtime_error("Unable to allocate the picture buffer.");
+        };
+        glBindFramebuffer(GL_FRAMEBUFFER,frame[0]);
+        attach(0,samples,GL_RGBA8,GL_COLOR_ATTACHMENT0,w,h);
+        attach(1,samples,GL_DEPTH_COMPONENT24,GL_DEPTH_ATTACHMENT,w,h);
+        // Samples can only be resolved one to one, so a stretched picture
+        // goes through this second buffer.
+        glBindFramebuffer(GL_FRAMEBUFFER,frame[1]);
+        attach(2,0,GL_RGBA8,GL_COLOR_ATTACHMENT0,native()?1:w,native()?1:h);
+        glBindRenderbuffer(GL_RENDERBUFFER,0);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+    }
+    void begin() const {
+        glBindFramebuffer(GL_FRAMEBUFFER,frame[0]);
+        glViewport(0,0,w,h);
+    }
+    void present() const {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,frame[0]);
+        if(!native()) {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,frame[1]);
+            glBlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,frame[1]);
+        }
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+        glBlitFramebuffer(0,0,w,h,0,0,width,height,GL_COLOR_BUFFER_BIT,native()?GL_NEAREST:GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+    }
+};

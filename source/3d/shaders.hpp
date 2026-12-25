@@ -11,9 +11,9 @@ uniform vec4 lamp;
 uniform vec3 aim;
 vec3 sunlight(vec3 p) {
 #ifdef FISH_TANK
-    return vec3((p.xz-p.y*vec2(.21,.18)-vec2(0,4.42))*vec2(.461,.91),p.y*1.62);
+    return vec3((p.xz-p.y*vec2(.21,.18)-vec2(0,4.54))*vec2(.461/max(1.,eye.w/3.55),.80),p.y*1.62);
 #else
-    return vec3((p.xz-p.y*vec2(.39,.24)-vec2(0,3.08))*vec2(.273,.404),p.y*.91);
+    return vec3((p.xz-p.y*vec2(.39,.24)-vec2(0,3.08))*vec2(.273/max(1.,eye.w/3.55),.404),p.y*.91);
 #endif
 }
 vec4 project(vec3 p) {
@@ -22,14 +22,17 @@ vec4 project(vec3 p) {
 #else
     vec3 q=p-eye.xyz;
     vec2 xy=q.xy*clockData.w+q.z*clockData.yz;
-    return vec4(xy*vec2(2./eye.w,-2.),q.z*1.06-.68,q.z);
+#ifdef FISH_TANK
+    return vec4(xy*vec2(2./eye.w,-2.),q.z*1.909-7.27,q.z);   // 2.5 to 8
+#else
+    return vec4(xy*vec2(2./eye.w,-2.),q.z*1.05-1.64,q.z);    // .8 to 33
+#endif
 #endif
 }
 )glsl";
 
 constexpr auto lighting=R"glsl(
 uniform sampler2D flow;
-uniform sampler2D reef;
 uniform sampler2D grain;
 uniform sampler2DShadow shade;
 out vec4 pixel;
@@ -55,94 +58,138 @@ float shadow(vec3 p,float diffuse) {
     return .25*(texture(shade,q+vec3(d,0))+texture(shade,q-vec3(d,0))+
                 texture(shade,q+vec3(d.x,-d.y,0))+texture(shade,q+vec3(-d.x,d.y,0)));
 }
+#ifdef FISH_TANK
+// The back glass and the underside of the surface are planes of the tank.
+// Rows of tubes above the water light both, and repeat along a wide tank.
+const float backGlass=5.76, level=-.437;
+float tubes(float x) {return pow(.5+.5*cos(x*1.26),1.7);}
+vec3 water(vec2 p) {
+    float glow=exp2(-2.7*(p.y+.47))*(.13+.87*tubes(p.x));
+    vec3 c=vec3(.004,.040,.040)+vec3(.018,.315,.262)*glow;
+    return mix(c,c*vec3(.109,.231,.42)+vec3(.001,.010,.030)+vec3(.013,.041,.112)*glow*.6,night);
+}
 vec3 haze(vec3 c,vec3 p,float distanceScale) {
-#ifdef FISH_TANK
     float z=max(0.,p.z-4.03)*distanceScale;
-    vec3 deep=vec3(.011,.132,.112)+vec3(.0,.09,.09)*(.46-p.y);
-    return mix(deep,c,exp2(-vec3(.45,.31,.26)*z));
-#else
-    float z=max(.0,(p.z-1.25)*distanceScale);
-    vec3 atten=exp2(-vec3(.56,.30,.21)*z);
-    float sunlit=clamp(.57-p.y*.78,0.,1.);
-    vec3 deep=mix(vec3(.008,.235,.375),vec3(.016,.514,.782),sunlit);
-    return mix(deep,c,atten);
-#endif
+    vec2 far=eye.xy+(p.xy-eye.xy)*(backGlass-eye.z)/(p.z-eye.z);
+    return mix(water(far),c,exp2(-vec3(.45,.31,.26)*z));
 }
-vec3 horizon(vec2 uv) {
-#ifdef FISH_TANK
-    vec2 r=(uv-vec2(.5,.029))*vec2(.997,1.086)+vec2(.5,0.);
-    float top=1.-smoothstep(.008,.114,r.y);
-    vec2 q=uv*vec2(6.4,3.);
-    vec3 w=texture(flow,q+current.xy).rgb;
-    vec3 v=texture(flow,q.yx*1.43+current.zw).rgb;
-    r+=(w.rg+v.gr-1.)*vec2(.001,.002)*(1.+top*6.);
-    vec3 c=texture(reef,r).rgb;
-    c*=.865+.13*top+.11*(w.b+v.b-.52);
-    float bar=exp(-6.*r.y)*(.71+.29*cos(r.x*14.+.18*sin(clockData.x)));
-    c+=vec3(.055,.146,.167)*bar;
-    c*=1.-.12*pow(abs(2.*uv.x-1.),5.);
+vec3 horizon(vec3 d) {
+    float depth=backGlass-eye.z;
+    float hit=min(depth,(level-eye.y)/min(d.y,-.0001));
+    vec3 q=eye.xyz+d*hit;
+    // Both textures are looked up before the branch to keep their gradients.
+    vec2 st=q.xz*vec2(.58,.44);
+    vec3 a=texture(flow,st+current.xy).rgb;
+    vec3 b=texture(flow,st.yx*1.63+current.zw+(a.rg-.5)*.1).rgb;
+    vec2 p=eye.xy+d.xy*depth;
+    float net=texture(flow,p*vec2(2.1,1.7)+current.zy).b+texture(flow,p.yx*vec2(1.6,1.9)+current.wx).b;
+    // Small travelling crests where the surface meets the back glass.
+    float rim=level+.003*sin(13.*p.x+clockData.x*1.7)+.0018*sin(31.*p.x-clockData.x*2.3);
+    if(p.y>rim) {
+        vec3 c=water(p);
+        c*=.93+.17*(net-.56);
+        // The last of the light runs down the glass from the water line.
+        c+=vec3(.05,.20,.17)*exp2(-(p.y-rim)*34.)*(.2+.8*tubes(p.x))*mix(1.,.3,night);
+        return c;
+    }
+    // Seen this flat, the surface is a mirror of the tank below. Only the
+    // steepest ripples let the lamps through.
+    vec2 slope=a.rg+b.gr-1.;
+    vec3 n=normalize(vec3(slope.x*.16,1.,slope.y*.16));
+    vec3 r=reflect(d,n);
+    vec2 behind=q.xy+r.xy*(depth-hit)/max(r.z,.3);
+    vec3 c=water(vec2(behind.x,min(behind.y,.3)))*(1.02+.34*(a.b+b.b-.6));
+    float lit=tubes(q.x+slope.x*.5);
+    float glint=smoothstep(.34,.92,slope.y+.66*(a.b+b.b)-.22+.34*lit);
+    c+=vec3(.27,.60,.45)*glint*(.05+.80*lit*lit*lit)*mix(vec3(1.),vec3(.09,.17,.30),night);
     return c;
-#else
-    vec2 r=(uv-.5)*vec2(.895*min(1.,eye.w/3.1),.974)+vec2(.486,.493);
-    r+=eye.xy*vec2(.047,.17);
-    float surface=1.-smoothstep(.012,.14,r.y);
-    vec2 q=vec2(r.x*5.,r.y*2.03);
-    vec3 w=texture(flow,q+current.xy).rgb;
-    vec3 v=texture(flow,q.yx*1.35+current.zw+w.rg*.084).rgb;
-    vec2 slope=w.rg+v.gr-1.;
-    r+=slope*vec2(.00032,.00128)*(1.+surface*6.);
-    vec3 c=texture(reef,r).rgb;
-    float a=(r.x-.37)/(1.+.78*r.y);
-    float shaft=texture(flow,vec2(a*2.3+.022*sin(clockData.x*.19),r.y*.11+current.x)).a-.5;
-    float cone=1.-smoothstep(.02,.77,r.y);
-    float mist=smoothstep(.22,.75,r.y);
-    c*=1.+(v.b+w.b-.56)*surface*.33+shaft*.115*cone;
-    c+=vec3(.068,.174,.18)*(shaft+.32)*cone*cone*.79;
-    c=mix(c,vec3(.0,.265,.45),.23*mist);
-    c.g+=c.b*.046;
-    c.b*=.905;
-    c*=.991-.124*mist-.13*pow(abs(uv.x*2.-1.),4.);
-    // Blue moonlight, concentrated near the brightest patch of surface.
-    float moon=exp(-11.*abs(r.x-.39)-6.3*r.y);
-    vec3 dark=c*vec3(.086,.131,.255)*(.65+.41*cone+.46*moon);
-    dark+=vec3(.08,.18,.25)*moon*(.67+.57*shaft);
-    return mix(c,dark,night);
-#endif
 }
+#else
+const float level=-.93;
+const vec3 fade=vec3(.56,.30,.21);
+// Colour of open water along a line of sight. Everything far away settles
+// to this, so distant reef and sea bed dissolve without an edge.
+vec3 water(vec3 d) {
+    float up=clamp(.5-d.y*1.55,0.,1.);
+    vec3 c=mix(vec3(.001,.185,.350),vec3(.008,.470,.735),up*up*(3.-2.*up));
+    float bright=exp2(-2.1*abs(d.x+.13)-5.*max(0.,d.y+.29));
+    c+=vec3(.045,.215,.165)*bright;
+    vec3 dark=c*vec3(.075,.118,.215)+vec3(.030,.085,.125)*bright*bright;
+    return mix(c,dark,night);
+}
+// Sheets of sunlight at a few depths. Following each back up the sun's
+// rays to the surface gives the wave that focused it.
+vec3 shafts(vec3 d,float reach) {
+    const float sheet[5]=float[](3.3,4.6,6.4,8.9,12.4);
+    float sum=0.;
+    for(int i=0;i<5;++i) {
+        float z=sheet[i];
+        if(z>reach) break;
+        vec3 p=eye.xyz+d*(z-eye.z);
+        float below=p.y-level;
+        if(below<0.) break;
+        float x=p.x-below*.39;
+        float ray=textureLod(flow,vec2(x*.145+.071*z,current.x+z*.37),2.).a
+                 +textureLod(flow,vec2(x*.31-.13*z,current.w+z*.21),2.6).a;
+        sum+=smoothstep(.80,1.42,ray)*smoothstep(0.,.42,below)*exp2(-1.9*below-.09*z);
+    }
+    return sum*mix(vec3(.07,.34,.31),vec3(.030,.080,.115),night);
+}
+vec3 haze(vec3 c,vec3 p,float distanceScale) {
+    float z=max(.0,(p.z-1.25)*distanceScale);
+    vec3 d=(p-eye.xyz)/(p.z-eye.z);
+    return mix(water(d),c,exp2(-fade*z))+shafts(d,p.z);
+}
+vec3 horizon(vec3 d) {
+    float hit=min(30.,(level-eye.y)/min(d.y,-.0001));
+    vec3 q=eye.xyz+d*hit;
+    vec3 a=texture(flow,q.xz*.185+current.xy).rgb;
+    vec3 b=texture(flow,q.zx*.320+current.zw+(a.rg-.5)*.12).rgb;
+    vec3 c=water(d);
+    if(hit<30.) {
+        // Snell's window is overhead, out of view. Wave faces that tip far
+        // enough towards the viewer show the sky; the rest reflect the sea.
+        vec2 slope=a.rg+b.gr-1.;
+        float wave=a.b+b.b;
+        vec3 mirror=water(vec3(d.x+slope.x*.2,-.20+slope.y*.35,1.))*(.92+.30*wave);
+        float sky=smoothstep(.20,1.02,slope.y*1.2+.95*wave-.36+.35*slope.x);
+        float bright=.30+.70*exp2(-1.5*abs(d.x+.13));
+        vec3 light=vec3(.33,.62,.47)*mix(vec3(1.),vec3(.12,.20,.29),night);
+        c=mix(c,mirror+light*sky*bright,exp2(-fade*.95*max(0.,hit-2.4)));
+    }
+    return c+shafts(d,hit);
+}
+#endif
 )glsl";
 
+// A triangle behind everything. "ray" is the line of sight per unit of depth.
 constexpr auto skyVS=R"glsl(
 out vec2 uv;
+out vec3 ray;
 void main() {
     uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+    ray=vec3(((uv-.5)*vec2(eye.w,1.)-clockData.yz)/clockData.w,1.);
     gl_Position=vec4(uv*vec2(2,-2)+vec2(-1,1),1,1);
 }
 )glsl";
 constexpr auto skyFS=R"glsl(
-in vec2 uv;
-void main(){
-    vec3 c=horizon(uv);
-#ifdef FISH_TANK
-    vec3 dim=c*vec3(.109,.231,.42)+vec3(.0,.007,.019);
-    dim+=vec3(.013,.041,.112)*exp(-uv.y*4.)*(.52+.48*cos(uv.x*13.));
-    c=mix(c,dim,night);
-#endif
-    pixel=vec4(c,1);
-}
+in vec3 ray;
+void main() {pixel=vec4(horizon(ray),1);}
 )glsl";
 
 constexpr auto fishVS=R"glsl(
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 skinData;
-uniform vec4 fish[144];
+uniform vec4 fish[192];
 out vec3 world,N;
 out vec2 uv;
 out float edge;
 flat out int material;
 flat out int kind;
 void main() {
-    vec4 centre=fish[gl_InstanceID*3], along=fish[gl_InstanceID*3+1], swim=fish[gl_InstanceID*3+2];
+    vec4 centre=fish[gl_InstanceID*4], along=fish[gl_InstanceID*4+1], swim=fish[gl_InstanceID*4+2];
+    vec4 fins=fish[gl_InstanceID*4+3];
     vec3 p=position;
     vec3 n=normal;
     float t=p.x, phase=along.w;
@@ -152,15 +199,15 @@ void main() {
     float flap=skinData.w;
     edge=flap;
     if(material==1) {
-        p.z+=flap*.021*sin(phase-5.3*t-1.4);
-        p.y+=flap*.005*sin(phase-4.*t);
+        p.z+=flap*.021*swim.x*sin(phase-5.3*t-1.4);
+        p.y+=flap*.005*swim.x*sin(phase-4.*t);
     }
     if(material==2) {
-        float stroke=sin(phase*1.5-flap*1.21);
-        float extension=flap*(.59+.39*stroke);
+        float stroke=sin(fins.y-flap*1.21);
+        float extension=flap*(.46+.28*stroke+fins.z*(.56+.13*stroke));
         p.z+=sign(p.z)*extension*.097;
         p.x-=extension*.051;
-        p.y+=flap*.024*cos(phase*1.5);
+        p.y+=flap*.024*cos(fins.y);
         n.x-=extension*.39;
     }
     // Rotate each cross-section perpendicular to the bending spine. During
@@ -172,8 +219,9 @@ void main() {
 #endif
     float amp=(.010*(1.-t)+.116*t*t*t)*swim.x;
     float r=t-.405;
-    float bend=amp*sin(wave)-swim.z*r*r*.63;
-    float slope=(.348*t*t-.010)*swim.x*sin(wave)-5.85*amp*cos(wave)-1.26*swim.z*r;
+    float curve=mix(swim.z,fins.x,smoothstep(.25,.98,t));
+    float bend=amp*sin(wave)-curve*r*r*.63;
+    float slope=(.348*t*t-.010)*swim.x*sin(wave)-5.85*amp*cos(wave)-1.26*curve*r;
     vec2 dir=normalize(vec2(1.,slope));
     p.x-=.435+dir.y*p.z+.036*t*t*t*t*t*swim.x*swim.x;
     p.z=p.z*dir.x+bend;
@@ -249,13 +297,12 @@ void main() {
         c+=vec3(.08,.14,.19)*smoothstep(.36,.91,reflect(-v,n).y*-.96);
         c+=vec3(.86,1.,1.)*(.89*pow(spec,104.)+.58*pow(max(dot(n,normalize(v+vec3(.47,-.37,-.42))),0.),190.));
     }
-    c=haze(c,world,kind==6?.48:.86);
     if(kind==6) opacity*=.81;
     float moonlight=smoothstep(-.93,.87,incidence);
     vec3 dark=c*vec3(.355,.417,.57)*(.56+.53*moonlight);
     dark+=vec3(.016,.086,.15)*(rim*rim+.47*pow(spec,13.))*moonlight;
     if(material==3) dark+=vec3(.4,.63,.8)*pow(spec,104.);
-    c=mix(c,dark,night);
+    c=haze(mix(c,dark,night),world,kind==6?.48:.86);
 #ifdef FISH_TANK
     float neon=smoothstep(.41,.84,base.b)*smoothstep(.18,.56,base.g);
     if(kind==5 || kind==3 || kind==1) c+=vec3(.03,.31,.46)*neon*(.23+.64*night);
@@ -337,7 +384,6 @@ void main(){
     if(type>1) c+=base*(.17+sparkle+.142*pow(1.-abs(dot(n,v)),2.));
     if(type==1) c+=vec3(.0,.025,.062);
     if(type==3) c+=base*vec3(.24,.15,.1);
-    c=haze(c,world,.98);
     vec3 dark=c*vec3(.17,.24,.385);
     if(type==0) dark*=vec3(.60,.89,.99);
     // Fluorescence is strongest on the growing tips and the polyp rings.
@@ -350,13 +396,8 @@ void main(){
         dark+=glow*emission*(.43+.32*detail)*(.86+.14*sin(clockData.x*1.14+world.x*11.+world.z*6.))
               *(1.-smoothstep(1.32,4.42,world.z));
     }
-    c=mix(c,dark,night);
+    c=haze(mix(c,dark,night),world,.98);
     c+=torch(world)*(base+vec3(.18,.31,.39))*(.44+.38*night)*(.49+.49*max(0.,dot(n,-aim)));
-    if(world.z>4.1) {
-        vec4 clip=project(world);
-        vec2 uv=clip.xy/clip.w*vec2(.5,-.5)+.5;
-        c=mix(c,horizon(uv),smoothstep(4.1,5.95,world.z));
-    }
     pixel=vec4(c,1);
 }
 )glsl";
@@ -374,13 +415,14 @@ void main(){
     float z=1.02+rand(k+32.)*3.36;
     float y=fract(seed-t*(.001+.0041*r));
     float x=fract(rand(k+70.)+.0014*t*seed);
-    vec3 p=vec3((x-.5)*z*2.34+.023*sin(y*17.+k), (y-.5)*z*.89, z);
+    vec3 p=vec3((x-.5)*z*eye.w/1.74+.023*sin(y*17.+k), (y-.5)*z*.89, z);
     float radius=.00078+r*r*.00135;
     brightness=(.055+.29*r)*(.82+.18*sin(t+k))*.93;
     if(bubble==1) {
         float group=mod(k,3.);
         float rise=fract(seed+t*(.066+.013*group));
         p=group==0.?vec3(-1.24,.34,1.65):group==1.?vec3(.31,.43,1.94):vec3(1.57,.42,2.43);
+        p.x*=eye.w/3.5556;
         p.y-=1.23*rise;
         p.x+=.058*(r-.5)+.016*sin(9.*rise+k)+.004*sin(rise*43.+k);
         p.z+=.052*cos(13.*rise+k);

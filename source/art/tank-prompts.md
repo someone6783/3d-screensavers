@@ -1,10 +1,6 @@
 # Fish Tank artwork
 
-The two original texture sources were made with the built-in imagegen tool.
-
-## [planted.png](planted.png)
-
-Use case: photorealistic-natural. Asset: Panoramic background environment for a computer graphics planted freshwater aquarium. The widest panoramic landscape possible, 3:1, 3840 x 1280. A beautifully detailed straight-on, level photograph looking through the long crystal-clear front pane of a lush high-end freshwater aquascape. Frame filled edge to edge by the INSIDE of this aquarium, no room outside, no black bars or border and no glass frame. No animals whatsoever. This is the freshly planted tank BEFORE ANY FISH ARE ADDED. A moody charcoal, inky blue-green black back wall with a captivating subtle luminous gradient, softly lit turquoise from the top center. Open dark clean water in most of the UPPER 65 percent, including the center, with subtle glimmering reflections at the very top surface. Striking asymmetrical nature-style aquascaping. Lush banks of beautifully layered, richly saturated lime, emerald, and olive green live aquatic plants, some fine red rotala accents, and aged, branching, twisted dark reddish brown spiderwood roots with moss and natural rough grey stones. Build a taller island of dense plants on the left near the outer 20%, elegant branch tips extending into open water. On the right a lower island of driftwood, rounded rocks, small-leaved green plants and a few copper red stems. Some thin grassy ribbon leaves arch over the far corners. Keep the entire center half of the shot mostly empty dark greenish teal water, dipping down to a low valley of delicate green ground cover and pale sand. The lower 15 percent across the entire foreground is a horizontal expanse of natural fine warm beige river gravel with small brown pebbles and gentle light caustic patterns. Aquarium LED light from directly overhead, detailed glints on the leaf tops, rich dark shaded areas. Crisp macro aquascaping photography, realistic clear water, lifelike botanical detail, elegant and tranquil. No fish, shrimp, snails or wildlife, absolutely nothing in the open water. No ocean, no reef, no coral, no people, no writing, no logos, no aquarium equipment, no artificial decorations.
+The texture source was made with the built-in imagegen tool.
 
 ## [freshwater.png](freshwater.png)
 

@@ -7,7 +7,7 @@
 namespace kelp {
 
 constexpr auto palette=R"glsl(
-const vec3 SIGMA=vec3(.30,.068,.070);
+const vec3 SIGMA=vec3(.165,.062,.066);
 const vec3 HORIZON=vec3(.008,.052,.066), ABOVE=vec3(.05,.22,.28), BELOW=vec3(.003,.016,.024);
 const vec3 GLOW_WIDE=vec3(.05,.12,.11), GLOW_NARROW=vec3(.2,.3,.26);
 const vec3 AMB_UP=vec3(.17,.42,.46), AMB_SIDE=vec3(.06,.17,.20), AMB_DOWN=vec3(.018,.048,.058);
@@ -66,43 +66,45 @@ constexpr auto reefFS=R"glsl(
 in vec3 vWorld,vNormal,vColor;
 in vec4 vParam;
 flat in int vMat;
-#ifdef SHADOW_PASS
+#if defined(SHADOW_PASS) || defined(DEPTH_PASS)
 void main() {}
 #else
 out vec4 fragColor;
-// Rough reef rock with coralline algae, turf, sponges and anemones. Value
-// noise is summed over rotated octaves so that no lattice grain shows.
+// Rough reef rock with coralline algae, turf, sponges and anemones. The noise
+// volume holds three octaves in its channels (blue, red, green), so one lookup
+// does for an fbm. Turning the lattice off the world's axes hides its grain.
 const mat3 ROT=mat3(.00,.80,.60,-.80,.36,-.48,-.60,-.48,.64);
-float rfbm(vec3 p,int oct) {
-    float f=0.,a=.5,w=0.;
-    for(int i=0;i<oct;++i) {f+=a*texture(noiseTex,p).g; w+=a; p=ROT*p*2.07+.13; a*=.5;}
-    return f/w;
-}
+float two(vec3 p) {vec2 t=texture(noiseTex,ROT*p*2.).rg; return t.x*.667+t.y*.333;}
+float three(vec3 p) {vec3 t=texture(noiseTex,ROT*p*4.).brg; return dot(t,vec3(.571,.286,.143));}
 float rockHeight(vec3 p) {
-    float ridge=1.-abs(rfbm(p*.21,2)*2.-1.);
-    return ridge*ridge*.12+rfbm(p*.8,3)*.05+texture(noiseTex,ROT*p*2.9).r*.01;
+    float ridge=1.-abs(two(p*.21)*2.-1.);
+    return ridge*ridge*.12+three(p*.8+.2)*.05+texture(noiseTex,ROT*p*2.9).r*.01;
 }
 vec3 rock(vec3 p,inout vec3 n,out float rough) {
-    const float e=.012;
-    const vec3 k1=vec3(1,-1,-1),k2=vec3(-1,-1,1),k3=vec3(-1,1,-1),k4=vec3(1,1,1);
-    float h1=rockHeight(p+k1*e),h2=rockHeight(p+k2*e),h3=rockHeight(p+k3*e),h4=rockHeight(p+k4*e);
-    vec3 g=(k1*h1+k2*h2+k3*h3+k4*h4)/(4.*e);
-    float h=(h1+h2+h3+h4)*.25;
-    n=normalize(n-(g-n*dot(g,n)));
-    float big=rfbm(p*.11+3.1,3), mid=rfbm(p*.37+7.7,2), fine=texture(noiseTex,ROT*p*1.9+.4).b;
+    float h=.08;
+    // Beyond a few metres the haze hides the relief.
+    float relief=1.-smoothstep(9.,14.,length(p-camPos.xyz));
+    if(relief>0.) {
+        const float e=.012;
+        const vec3 k1=vec3(1,-1,-1),k2=vec3(-1,-1,1),k3=vec3(-1,1,-1),k4=vec3(1,1,1);
+        float h1=rockHeight(p+k1*e),h2=rockHeight(p+k2*e),h3=rockHeight(p+k3*e),h4=rockHeight(p+k4*e);
+        vec3 g=(k1*h1+k2*h2+k3*h3+k4*h4)/(4.*e);
+        h=mix(h,(h1+h2+h3+h4)*.25,relief);
+        n=normalize(n-(g-n*dot(g,n))*relief);
+    }
+    float big=three(p*.11+3.1), mid=two(p*.37+7.7), fine=texture(noiseTex,ROT*p*1.9+.4).b;
     vec3 base=vec3(.23,.21,.18)*(.75+.5*mid);
     // Pink encrusting coralline in broad crusts.
     float coral=smoothstep(.47,.55,big+(mid-.5)*.4);
     base=mix(base,vec3(.62,.32,.38)*(.8+.4*fine),coral*.9);
     // Olive and red turf on the upward faces.
-    float turf=smoothstep(.25,.8,n.y)*smoothstep(.51,.6,rfbm(p*.23+1.3,3)+(mid-.5)*.3);
+    float turf=smoothstep(.25,.8,n.y)*smoothstep(.51,.6,three(p*.23+1.3)+(mid-.5)*.3);
     base=mix(base,mix(vec3(.13,.11,.05),vec3(.30,.11,.08),smoothstep(.35,.6,fine)),turf*.8);
     // Orange sponges and colonies of strawberry anemones.
-    float sponge=smoothstep(.665,.69,rfbm(p*.19+9.1,2));
+    float sponge=smoothstep(.665,.69,two(p*.19+9.1));
     base=mix(base,vec3(.85,.45,.12)*(.8+.3*fine),sponge);
-    float colony=smoothstep(.6,.64,rfbm(p*.15+5.3,2));
-    vec3 cl=cells(p.xz*26.+p.y*9.);
-    float polyp=colony*smoothstep(.36,.18,cl.x);
+    float colony=smoothstep(.6,.64,two(p*.15+5.3))*relief, polyp=0.;
+    if(colony>0.) polyp=colony*smoothstep(.36,.18,cells(p.xz*26.+p.y*9.).x);
     base=mix(base,vec3(.98,.30,.42),polyp);
     n=normalize(n+vec3(0,polyp*.3,0));
     base*=.35+.65*smoothstep(.02,.09,h);
@@ -413,8 +415,13 @@ struct Stipe {
 };
 struct Rock {V c; float r;};
 
+// One plant, drawn only when it is in view.
+struct Plant {Batch mesh; V c; float r;};
+
 struct Reef: PropMesh {
     Random rnd{9001};
+    std::vector<Plant> plants;
+    int far=0; // 0 to 2: how simply a distant plant is modelled
     std::vector<Rock> rocks;
     std::vector<Stipe> stipes;
     int kelpStart=0;
@@ -452,7 +459,6 @@ struct Reef: PropMesh {
         return y;
     }
     void urchin(V p) {
-        unsigned b=vertices.size();
         // A dark test with a fan of spines.
         for(int i=0;i<=4;++i) for(int j=0;j<=8;++j) {
             cell(i,j,4,8);
@@ -460,7 +466,6 @@ struct Reef: PropMesh {
             V d={sinf(th)*cosf(ph),cosf(th),sinf(th)*sinf(ph)};
             add(p+V{d.x*.045f,d.y*.03f,d.z*.045f},d,{0,0,0},2);
         }
-        (void)b;
         for(int k=0;k<26;++k) {
             V d=rnd.onSphere(); if(d.y<-.2f) d.y=-d.y;
             V side=unit(cross(d,fabsf(d.y)<.9f?V{0,1,0}:V{1,0,0}));
@@ -502,19 +507,22 @@ struct Reef: PropMesh {
         if(length(side)<.2f) side=cross(dir,V{0,1,0});
         side=unit(side);
         V nrm=cross(side,dir);
-        int rows=8;
+        // On distant blades the central fold is finer than a pixel. Keep
+        // both moving edges and let the shader supply the corrugations.
+        int rows=far==0?8:far==1?4:3, cols=far?1:2;
         for(int i=0;i<=rows;++i) {
             float u=i/float(rows);
             V c=p+dir*(len*u)+out*(len*(canopy?.0f:.1f)*u*u)+current*(len*(canopy?.1f:.3f)*u*u);
             if(canopy) c.y-=len*.12f*u*u;
             float w=width*ease(u*6.f+.15f)*(1-.85f*ease((u-.55f)/.45f));
-            for(int j=-1;j<=1;++j) {
-                if(i<rows && j<1) quad(vertices.size(),3);
-                float a=float(j);
+            for(int j=0;j<=cols;++j) {
+                cell(i,j,rows,cols);
+                float a=2.f*j/cols-1;
                 V q=c+side*(w*a)+nrm*(.014f*sinf(u*22+phase)*a*a);
                 add(q,nrm,{0,0,0},11,weight,u,a,phase);
             }
         }
+        if(far) return;
         // The pneumatocyst at the base of the blade.
         for(int i=0;i<=3;++i) for(int j=0;j<=5;++j) {
             cell(i,j,3,5);
@@ -555,7 +563,7 @@ struct Reef: PropMesh {
             for(int i=0;i<9;++i) st.path[i]=path(i/8.f);
             stipes.push_back(st);
             float total=1+1.f;
-            int rows=int(height*3.2f)+12, sides=5;
+            int rows=(int(height*3.2f)+12)/(1+far), sides=far?3:5;
             for(int i=0;i<=rows;++i) {
                 float t=total*i/rows;
                 V p=path(t), d=unit(path(t+.01f)-p);
@@ -568,22 +576,23 @@ struct Reef: PropMesh {
                     add(p+rad*r0,rad,{0,0,0},10,weight,t,0,phase);
                 }
             }
-            int n=int(height/.26f);
+            int n=int(height/(far==2?.42f:.26f));
+            const float broad=far==2?1.45f:1;
             for(int k=1;k<n;++k) {
                 float t=(k+rnd(-.2f,.2f))/n;
                 V p=path(t), d=unit(path(t+.01f)-p);
                 float a=k*2.39996f+phase;
                 V out=unit(V{cosf(a),0,sinf(a)});
                 V dir=unit(d*.75f+out*.45f+current*.55f);
-                blade(p+out*r0,dir,out,rnd(.75f,1.3f)*(.6f+.4f*t),rnd(.07f,.12f),t,rnd(0,tau),false);
+                blade(p+out*r0,dir,out,rnd(.75f,1.3f)*(.6f+.4f*t),rnd(.07f,.12f)*broad,t,rnd(0,tau),false);
             }
-            int m=int(canopy/.28f);
+            int m=int(canopy/(far==2?.42f:.28f));
             for(int k=0;k<m;++k) {
                 float t=1+(k+.5f)/m;
                 V p=path(t), d=unit(path(t+.01f)-p);
                 V out=unit(cross(d,{0,1,0}))*(k%2?1.f:-1.f);
                 V dir=unit(d*.5f+out*.8f+V{0,-.15f,0});
-                blade(p,dir,out,rnd(.55f,.9f),rnd(.08f,.13f),1,rnd(0,tau),true);
+                blade(p,dir,out,rnd(.55f,.9f),rnd(.08f,.13f)*broad,1,rnd(0,tau),true);
             }
         }
     }
@@ -601,7 +610,13 @@ struct Reef: PropMesh {
             if(!ok) continue;
             V base={x,top(x,z)-.05f,z};
             placed.push_back(base);
+            // The camera stays near the origin, so distance settles the detail.
+            float away=sqrtf(x*x*.6f+z*z);
+            far=away<10?0:away<19?1:2;
+            int from=indices.size();
             plant(base,4+int(rnd()*5.f));
+            plants.push_back({{from,int(indices.size())-from},base+V{0,-base.y*.5f,0},-base.y*.5f+2.5f});
+            far=0;
         }
     }
     void understory() {
@@ -620,185 +635,194 @@ struct Reef: PropMesh {
     }
 };
 
-struct Resident {
-    Swimmer s;
-    V home, range;
-    float speed=.3f, pause=.2f;
-    double next=0;
-    bool hover=false;
-};
-
 class Scene {
-    int W,H;
     Pipeline pipe;
     FrameUniforms frame;
     ShadowMap shadow;
     FishKit kit;
     Camera cam;
     Water water;
-    Shader reefShader,reefShadow;
+    Shader reefShader,reefShadow,reefDepth;
     GLuint reefVAO=0;
-    Batch staticPart,kelpPart;
-    std::vector<Rock> rocks;
-    std::vector<Stipe> stipes;
-    std::vector<Resident> residents;
-    std::vector<Swimmer> smiths,jacks;
+    Batch terrainPart,rockPart,underPart;
+    std::vector<Plant> plants;
+    World world;
+    std::vector<Explorer> residents;
+    Shoal smiths,jacks;
     double simulated=0,previous=0;
     float night=0,target=0;
-    V camPos{0,-6,0};
     static constexpr float step=1.f/60;
-    V avoid(const Swimmer& s,float clearance=.6f) const {
+    // Glides slowly through a clearing among the stipes.
+    void place(double t,Camera& c) const {
+        float ft=float(t);
+        V eye={3.6f*sinf(ft*.013f)+1.3f*sinf(ft*.031f+1),-6.3f+.4f*sinf(ft*.017f),-.4f+1.6f*sinf(ft*.009f+2)};
+        float yaw=.16f*sinf(ft*.011f+.5f)+.22f*sinf(ft*.0047f);
+        float pitch=.07f+.04f*sinf(ft*.019f);
+        c.look(eye,eye+V{sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)});
+    }
+    // The swell that sways the kelp carries the fish with it.
+    static V surge(V p,double t) {
+        float w=sat((p.y+9)/9), x=float(t);
+        return V{.62f*sinf(x*.42f+.8f+p.x*.03f)+.18f*sinf(x*.97f+3+p.z*.05f),0,
+                 .30f*sinf(x*.33f+1.9f+p.x*.04f)+.10f*cosf(x*.81f+5)}*(w*w);
+    }
+    // Leave room for the camera and stay below the surface.
+    V polite(const Swimmer& s,const Camera& c) const {
         V f{};
-        float g=ground(s.p.x,s.p.z);
-        float c=s.p.y-g-s.size*.5f;
-        if(c<clearance) f.y+=(clearance-c)*2.5f;
-        if(s.p.y>-1.6f) f.y-=(s.p.y+1.6f)*2;
-        for(auto& b:rocks) {
-            V d=s.p-b.c; float l=length(d), m=b.r*1.05f+s.size*.6f+.25f;
-            if(l<m) f=f+d*((m-l)*2.5f/std::max(l,.01f));
-        }
-        float m=.22f+s.size*.55f;
-        for(auto& st:stipes) {
-            if(fabsf(st.path[4].x-s.p.x)>3.5f || fabsf(st.path[4].z-s.p.z)>3.5f) continue;
-            V q=st.at(s.p.y);
-            float dx=s.p.x-q.x, dz=s.p.z-q.z, l2=dx*dx+dz*dz;
-            if(l2<m*m) {
-                float l=sqrtf(l2)+1e-3f;
-                f.x+=dx/l*(m-l)*4; f.z+=dz/l*(m-l)*4;
-            }
-        }
-        V c2=s.p-camPos; float l=length(c2), r=1.6f+s.size;
-        if(l<r) f=f+c2*((r-l)*2/std::max(l,.01f));
+        V d=s.p-c.pos; float l=length(d), r=1.1f+s.size*1.1f;
+        if(l<r) f=f+d*((r-l)*1.6f/std::max(l,.05f));
+        if(s.p.y>-1.3f) f.y-=(s.p.y+1.3f)*2;
         return f;
     }
-    void wander(Resident& r,double t,float dt) {
-        Swimmer& s=r.s;
-        if(t>r.next || length(s.goal-s.p)<s.size*1.2f) {
-            Random rnd(unsigned(t*1000)+unsigned(s.seed*1e6f));
-            s.goal=r.home+V{rnd(-1,1)*r.range.x,rnd(-1,1)*r.range.y,rnd(-1,1)*r.range.z};
-            r.hover=rnd()<r.pause;
-            r.next=t+rnd(4,11);
-        }
-        V to=s.goal-s.p;
-        float d=length(to);
-        float sp=r.hover?r.speed*.12f:r.speed*std::min(1.f,d/1.2f+.35f);
-        V desired=to*(sp/std::max(d,.01f))+avoid(s);
-        for(auto& o:residents) if(&o!=&r) {
-            V e=s.p-o.s.p; float l=length(e), m=(s.size+o.s.size)*.7f;
-            if(l<m) desired=desired+e*((m-l)*2/std::max(l,.01f));
-        }
-        s.steer(desired,dt); s.move(dt); s.animate(dt);
-    }
-    void shoal(std::vector<Swimmer>& f,V centre,V radius,float speed,float dt,double t) {
-        for(size_t i=0;i<f.size();++i) {
-            Swimmer& s=f[i];
-            V sep{},ali{},coh{}; int n=0;
-            for(size_t j=0;j<f.size();++j) if(j!=i) {
-                V d=s.p-f[j].p; float d2=dot(d,d);
-                if(d2>1.4f) continue;
-                ++n; ali=ali+f[j].v; coh=coh+f[j].p;
-                float m=s.size*1.4f;
-                if(d2<m*m) sep=sep+d*((m*m-d2)/(d2+.01f));
-            }
-            V desired=s.v;
-            if(n) desired=desired+(ali*(1.f/n)-s.v)*.6f+(coh*(1.f/n)-s.p)*.35f;
-            desired=desired+sep*.8f;
-            V rel=s.p-centre;
-            V e={rel.x/radius.x,rel.y/radius.y,rel.z/radius.z};
-            float out=length(e);
-            if(out>1) desired=desired-rel*((out-1)*.9f/out);
-            V swirl=unit(cross({0,1,0},rel))*(speed*.6f);
-            desired=desired+swirl*.25f+V{sinf(float(t)*.3f+s.seed*6),0,cosf(float(t)*.23f+s.seed*5)}*.08f;
-            desired=desired+avoid(s,.8f);
-            float l=length(desired);
-            if(l>speed*1.6f) desired=desired*(speed*1.6f/l);
-            if(l<speed*.5f) desired=desired*(speed*.5f/std::max(l,.01f));
-            s.steer(desired,dt); s.move(dt); s.animate(dt);
-        }
+    void live(Explorer& e,double t,const Camera& c) {
+        Swimmer& s=e.s;
+        V want=e.wish(world,t,[&](const World::Feature& f) {
+            // Prefer places in view, at a distance where the fish shows well.
+            V d=f.c-c.pos;
+            float z=dot(d,c.fwd), x=fabsf(dot(d,c.right));
+            if(z<1.6f || z>22) return .0f;
+            float in=1-sat((x-c.halfWidth(z)*.8f)/2), near=s.size>1?1-fabsf(z-7)/12:1-sat((z-2.5f-s.size*8)/5);
+            float size=s.size>1?sat(f.r):f.r>.45f?1:.45f;
+            return (.02f+in)*(.05f+std::max(0.f,near))*size;
+        });
+        want=want+polite(s,c);
+        for(auto& o:residents) if(&o!=&e) want=want+giveWay(s,o.s);
+        want=world.guide(s,want,step);
+        s.steer(want,step); s.move(step); world.settle(s,step); s.animate(step);
     }
     void advance(double t) {
-        float dt=step;
-        for(auto& r:residents) wander(r,t,dt);
+        Camera c=cam;
+        place(t,c);
+        for(auto& r:residents) live(r,t,c);
         float ft=float(t);
-        shoal(smiths,{1.5f+2.5f*sinf(ft*.021f),-4.0f+.6f*sinf(ft*.03f),10+2*sinf(ft*.017f)},{3.6f,1.5f,2.6f},.45f,dt,t);
-        shoal(jacks,{12*sinf(ft*.012f),-3.4f+.8f*sinf(ft*.025f),27+3*sinf(ft*.009f)},{6.f,1.8f,3.5f},1.1f,dt,t);
-        simulated+=dt;
+        auto herd=[&](Shoal& shoal,V centre,V radius,float mill) {
+            shoal.step(world,step,[&](Swimmer& s,size_t) {
+                V rel=s.p-centre;
+                float out=length(V{rel.x/radius.x,rel.y/radius.y,rel.z/radius.z});
+                V go=unit(cross({0,1,0},rel))*(shoal.speed*mill);
+                if(out>1) go=go-rel*(std::min(1.2f,out-1)*shoal.speed*1.6f/std::max(length(rel),.1f));
+                go=go+V{sinf(ft*.3f+s.seed*40),.35f*sinf(ft*.37f+s.seed*70),cosf(ft*.23f+s.seed*50)}*(shoal.speed*.16f);
+                // The large fish part the shoals.
+                for(auto& r:residents) if(r.s.size>.9f) {
+                    V d=s.p-r.s.p; float l=length(d), m=r.s.size*.9f+.5f;
+                    if(l<m) {go=go+d*((m-l)*2.4f/std::max(l,.05f)); s.startle(.55f*(1-l/m)+.2f);}
+                }
+                return go+polite(s,c);
+            });
+        };
+        // Blacksmith hang in the clearing picking plankton. The jacks tour the
+        // forest: through the clearing, off among the far plants, and back.
+        V see=c.pos+c.fwd*8.f;
+        float half=c.halfWidth(8);
+        herd(smiths,{see.x+half*.45f*sinf(ft*.021f+1),-4.7f+.6f*sinf(ft*.03f),see.z+1.6f*sinf(ft*.017f)},{2.2f,1.1f,1.7f},.12f);
+        float a=ft*.075f;
+        herd(jacks,{c.pos.x+(half+3.5f)*sinf(a),-4.6f+.9f*sinf(ft*.041f),10.5f-5.f*cosf(a*2+.6f)},{2.3f,.9f,1.5f},.02f);
+        simulated+=step;
     }
 public:
-    Scene(int w,int h):W(w),H(h) {
+    Scene(int w,int h) {
         pipe.init(w,h);
         frame.init();
         commonTextures();
-        shadow.init(4096);
+        shadow.init(2048);
         water.sunAir=unit({-.12f,.80f,.58f});
-        water.init(palette);
+        water.init(palette,"#define SHAFT_STEPS 10");
         kit.init(species(),water.env.c_str(),paint);
         reefShader.build(water.env.c_str(),"",reefVS,reefFS,"reef");
+        reefDepth.build(water.env.c_str(),"#define DEPTH_PASS",reefVS,reefFS,"reef depth");
         reefShadow.build(water.env.c_str(),"#define SHADOW_PASS",reefVS,reefFS,"reef shadow");
         cam.aspect=float(w)/h;
-        cam.fovy=46*pi/180;
+        cam.fovy=fitFov(46,cam.aspect);
         cam.far=70;
-        float width=std::clamp(cam.aspect/1.78f,1.f,1.7f);
+        float width=std::clamp(cam.halfWidth(20)/15.f,1.f,1.7f);
         {
             Reef reef;
             reef.terrain();
+            int a=reef.indices.size();
             reef.boulders();
+            int b=reef.indices.size();
             reef.critters();
             reef.understory();
-            int split=reef.indices.size();
+            int d=reef.indices.size();
             reef.forest(width);
             reefVAO=reef.upload();
-            staticPart={0,split};
-            kelpPart={split,int(reef.indices.size())-split};
-            rocks=reef.rocks;
-            stipes=reef.stipes;
+            terrainPart={0,a}; rockPart={a,b-a}; underPart={b,d-b};
+            plants=reef.plants;
+            // Nearest first, so what is behind them needn't be shaded.
+            std::sort(plants.begin(),plants.end(),[](const Plant& p,const Plant& q) {return p.c.z<q.c.z;});
+            // The fish see the ground, every rock and every stem.
+            world.init({-40,-11,-5},{40,0,36},.25f,1.f);
+            world.floor(ground);
+            for(auto& r:reef.rocks) {
+                world.ellipsoid(r.c,{r.r*1.08f,r.r*.76f,r.r});
+                if(r.r>.4f && r.c.z<24) world.features.push_back({r.c+V{0,r.r*.3f,0},r.r,r.r*.55f});
+            }
+            for(auto& st:reef.stipes) for(int i=0;i<8;++i) world.capsule(st.path[i],st.path[i+1],.09f,.09f);
+            for(auto& p:plants) if(p.c.z<24) world.features.push_back({V{p.c.x,-6.2f,p.c.z},.45f,1.6f});
 #ifdef REEF_TEST
             fprintf(stderr,"Reef: %zu vertices, %zu triangles, %zu stipes\n",
-                    reef.vertices.size(),reef.indices.size()/3,stipes.size());
+                    reef.vertices.size(),reef.indices.size()/3,reef.stipes.size());
 #endif
         }
         Random rnd(77);
-        auto resident=[&](int sp,int count,V home,V range,float size,float speed,float pause) {
+        place(0,cam);
+        const float wide=cam.halfWidth(8);
+        auto resident=[&](int sp,int count,float size,float speed,float pause,Gait gait,float gap,float low,float high) {
             for(int i=0;i<count;++i) {
-                Resident r;
-                r.s.species=sp;
-                r.s.size=size*rnd(.85f,1.15f);
-                r.s.seed=rnd();
-                r.s.phase=rnd(0,tau);
-                r.home=home+V{rnd(-1,1)*range.x*.5f,rnd(-1,1)*range.y*.3f,rnd(-1,1)*range.z*.5f};
-                r.range=range;
-                r.speed=speed; r.pause=pause;
-                r.s.cruise=speed;
-                r.s.maxTurn=sp==5?.45f:1.6f;
-                r.s.p=r.home;
-                float g=ground(r.home.x,r.home.z)+.8f+size;
-                if(r.s.p.y<g) r.s.p.y=g;
-                r.s.v=V{rnd(-1,1),0,rnd(-1,1)}*.1f;
-                r.s.goal=r.s.p;
-                residents.push_back(r);
+                Explorer e;
+                Swimmer& s=e.s;
+                s.species=sp;
+                s.size=size*rnd(.85f,1.15f);
+                s.seed=rnd();
+                s.phase=rnd(0,tau);
+                s.gait=gait;
+                s.cruise=e.speed=speed*rnd(.85f,1.2f);
+                s.maxTurn=sp==5?.55f:sp==3?2.6f:1.8f;
+                s.accel=speed*2.2f;
+                s.maxPitch=.6f;
+                s.girth=sp==0?.12f:sp==5?.15f:.10f;
+                e.pause=pause; e.gap=gap; e.low=low; e.high=high;
+                e.graze=sp==1?.5f:sp==0?.25f:0;
+                e.loop=sp==0?1.6f:1;
+                for(int k=0;k<30;++k) {
+                    float z=rnd(3.f,12.f);
+                    s.p=cam.pos+V{rnd(-1,1)*wide*z/8,rnd(-1.8f,1.6f),z};
+                    if(world.at(s.p)>s.size*.6f) break;
+                }
+                s.v=unit(V{rnd(-1,1),0,rnd(-1,1)})*(speed*.6f);
+                s.fwd=unit(s.v);
+                residents.push_back(e);
             }
         };
-        resident(0,9,{-.5f,-7.1f,6.5f},{6,.8f,3.5f},.30f,.25f,.45f);
-        resident(1,3,{1,-6.9f,13},{8,1.2f,6},.62f,.32f,.2f);
-        resident(2,4,{0,-4.6f,11},{9,2.5f,6},.48f,.3f,.35f);
-        resident(3,10,{-1,-4.2f,9},{8,3,5},.20f,.45f,.1f);
-        resident(5,1,{0,-5.2f,12},{9,1.5f,6},2.f,.45f,.05f);
-        for(int i=0;i<110;++i) {
-            Swimmer s;
-            s.species=4; s.size=rnd(.2f,.27f); s.seed=rnd(); s.phase=rnd(0,tau);
-            s.p={1.5f+rnd(-3,3),-4.0f+rnd(-1,1),10+rnd(-2,2)};
-            s.v={rnd(-.3f,.3f),0,rnd(-.3f,.3f)};
-            s.maxTurn=2.5f; s.accel=1.f;
-            smiths.push_back(s);
-        }
-        for(int i=0;i<170;++i) {
-            Swimmer s;
-            s.species=6; s.size=rnd(.30f,.38f); s.seed=rnd(); s.phase=rnd(0,tau);
-            s.p={rnd(-6,6),-3.4f+rnd(-1.5f,1.5f),27+rnd(-3,3)};
-            s.v={1,0,0};
-            s.maxTurn=2.f; s.accel=1.5f;
-            jacks.push_back(s);
-        }
+        const float crowd=std::clamp(wide/6.f,.6f,2.f);
+        auto some=[&](int n) {return std::max(1,int(n*crowd+.5f));};
+        Gait picker; picker.coast=.75f; picker.row=1.2f; picker.idle=.25f; picker.supple=1.2f;
+        Gait cruiser; cruiser.coast=.5f; cruiser.lean=.4f;
+        Gait wrasse; wrasse.coast=.9f; wrasse.row=1.5f; wrasse.idle=.15f; wrasse.stride=.8f;
+        Gait giant; giant.coast=.6f; giant.lean=.5f; giant.idle=.22f; giant.row=.6f; giant.stride=.6f;
+        resident(5,1,2.f,.55f,.12f,giant,.45f,.55f,1.1f);
+        resident(1,some(4),.6f,.42f,.55f,wrasse,.35f,.55f,1.f);
+        resident(0,some(9),.31f,.32f,.45f,picker,.45f,.5f,1.15f);
+        resident(2,some(5),.48f,.36f,.35f,cruiser,.5f,.7f,1.25f);
+        resident(3,some(16),.2f,.42f,.2f,wrasse,.9f,.45f,1.3f);
+        auto fill=[&](Shoal& shoal,int species,int n,V at,V spread,float a,float b) {
+            for(int i=0;i<n;++i) {
+                Swimmer s;
+                s.species=species; s.size=rnd(a,b); s.seed=rnd(); s.phase=rnd(0,tau);
+                s.p=at+V{rnd(-1,1)*spread.x,rnd(-1,1)*spread.y,rnd(-1,1)*spread.z};
+                s.v=V{1,0,rnd(-.2f,.2f)}*(shoal.speed*.8f);
+                s.fwd=unit(s.v);
+                s.maxTurn=2.8f; s.accel=shoal.speed*3; s.girth=species==4?.10f:.07f;
+                s.gait.coast=species==4?.85f:.45f; s.gait.lean=.25f;
+                shoal.fish.push_back(s);
+            }
+        };
+        smiths.speed=.34f; smiths.space=1.7f; smiths.sight=5; smiths.align=.5f; smiths.cohere=.25f;
+        jacks.speed=1.05f; jacks.space=1.0f; jacks.sight=4.5f; jacks.align=1.5f; jacks.cohere=.5f;
+        fill(smiths,4,some(80),{1.5f,-4.7f,8},{2,1,1.6f},.17f,.24f);
+        fill(jacks,6,some(130),{-7,-4.6f,9},{3,.8f,1.4f},.28f,.35f);
+        while(simulated<8) advance(simulated);  // settle in before the first frame
+        simulated=0;
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
 #ifdef __GLIBC__
@@ -809,55 +833,50 @@ public:
         target=dark?1.f:0.f;
         if(instant) night=target;
     }
-    void drawReef(bool shadowPass,bool kelpOnly) {
-        (shadowPass?reefShadow:reefShader).use();
-        glBindVertexArray(reefVAO);
-        if(!kelpOnly) staticPart.draw();
-        kelpPart.draw();
-    }
+    void setScale(float s) {pipe.setScale(s);}
     void render(double t) {
+        GPU_FRAME();
         float dt=std::clamp(float(t-previous),0.f,.1f);
         previous=t;
         night+=std::clamp(target-night,-.5f*dt,.5f*dt);
-        float ft=float(t);
-        // Glide slowly through a clearing among the stipes.
-        camPos={3.6f*sinf(ft*.013f)+1.3f*sinf(ft*.031f+1),-6.3f+.4f*sinf(ft*.017f),-.4f+1.6f*sinf(ft*.009f+2)};
         if(t-simulated>30) simulated=t-30;
-        while(simulated+step*.5<t) advance(simulated);
-
-        float yaw=.16f*sinf(ft*.011f+.5f)+.22f*sinf(ft*.0047f);
-        float pitch=.09f+.04f*sinf(ft*.019f);
-        V dir={sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)};
-        V eye=camPos, look=camPos+dir;
+        while(simulated+step<=t) advance(simulated);
+        const float ahead=float(t-simulated);
+        place(t,cam);
+        auto drawn=[&](const Swimmer& s) {
+            FishInstance f=s.instance(ahead);
+            V d=surge(s.p,t);
+            f.px+=d.x; f.pz+=d.z;
+            return f;
+        };
 #ifdef REEF_TEST
         if(const char* e=getenv("FISHCAM")) {
             int k=atoi(e);
-            const Swimmer& s=k<int(residents.size())?residents[k].s:smiths[0];
-            V side=unit(cross(s.fwd,{0,1,0}));
-            eye=s.p-side*(s.size*1.7f)+V{0,s.size*.15f,0};
-            look=s.p;
+            const Swimmer& s=k<int(residents.size())?residents[k].s:smiths.fish[0];
+            V side=unit(cross(s.fwd,{0,1,0})), at=s.p+surge(s.p,t);
+            cam.look(at-side*(s.size*1.7f)+V{0,s.size*.15f,0},at);
         }
 #endif
-        cam.look(eye,look);
-
+        // The light covers a fixed part of the forest, so shadows of the still
+        // things need drawing only once.
         V sun=water.sunWater();
-        shadow.aim(sun,camPos+V{0,-3,14},26,26,40);
-        frame.camera(cam,W,H,t,night);
+        shadow.aim(sun,{0,-9,13},26,26,40);
+        frame.camera(cam,pipe.W,pipe.H,t,night);
         frame.light(sun,0,shadow.mat);
         frame.user(0,water.sunAir,0);
         // The larger fish stir up glowing plankton at night.
-        const int glowers[6]={26,9,10,11,12,13};
         for(int i=0;i<6;++i) {
-            const Swimmer& s=residents[glowers[i]].s;
-            frame.user(1+i,s.p-s.fwd*(s.size*.45f),.25f+s.size*.9f);
+            const Swimmer& s=residents[i].s;
+            V at=s.p+surge(s.p,t);
+            frame.user(1+i,at-s.fwd*(s.size*.45f),.25f+s.size*.9f);
         }
         water.drift(frame,t);
         frame.upload();
 
-        kit.clear();
-        for(auto& r:residents) kit.lists[r.s.species].push_back(r.s.instance());
-        for(auto& s:smiths) kit.lists[4].push_back(s.instance());
-        for(auto& s:jacks) kit.lists[6].push_back(s.instance());
+        kit.begin(cam,pipe.H);
+        for(auto& r:residents) kit.add(r.s.species,drawn(r.s));
+        for(auto& s:smiths.fish) kit.add(4,drawn(s));
+        for(auto& s:jacks.fish) kit.add(6,drawn(s));
         kit.upload();
 
         glEnable(GL_DEPTH_TEST);
@@ -865,19 +884,38 @@ public:
         if(shadow.beginStatic()) {
             reefShadow.use();
             glBindVertexArray(reefVAO);
-            staticPart.draw();
+            terrainPart.draw(); rockPart.draw(); underPart.draw();
         }
         shadow.beginDynamic();
-        drawReef(true,true);
+        reefShadow.use();
+        glBindVertexArray(reefVAO);
+        // Sunlight comes from ahead: plants well behind the view shade nothing in it.
+        for(auto& p:plants) if(cam.sees(p.c,p.r+4)) p.mesh.draw();
         kit.draw(true);
+        GPU_MARK("shadow");
 
         pipe.beginScene();
-        water.drawBackground(pipe);
-        drawReef(false,false);
         kit.draw(false);
+        GPU_MARK("fish");
+        glBindVertexArray(reefVAO);
+        // The rock is costly to shade, so settle first what is hidden.
+        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+        reefDepth.use();
+        rockPart.draw(); terrainPart.draw();
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        reefShader.use();
+        for(auto& p:plants) if(cam.sees(p.c,p.r)) p.mesh.draw();
+        GPU_MARK("kelp");
+        glDepthFunc(GL_LEQUAL);
+        rockPart.draw(); underPart.draw(); terrainPart.draw();
+        glDepthFunc(GL_LESS);
+        GPU_MARK("reef");
+        water.drawBackground(pipe);
+        GPU_MARK("background");
         water.drawParticles(pipe,6000,night>0?500:0);
-        pipe.resolve();
+        GPU_MARK("particles");
         pipe.volume(water.volume);
+        GPU_MARK("shafts");
         Grade g;
         g.exposure=lerpf(1.15f,4.6f,night);
         g.bloom=lerpf(.05f,.08f,night);
@@ -886,6 +924,7 @@ public:
         g.tint=V{1.1f,.98f,.95f};
         g.contrast=1.05f;
         pipe.present(g,t);
+        GPU_MARK("present");
     }
 };
 

@@ -40,7 +40,9 @@ struct Spec {
 struct FishVertex {
     V p,n;
     float u,v,mat,flex;
+    V ray; // for fins that fold and row: from the root of the ray to here
     static void layout() {
+        attrib(3,3,sizeof(FishVertex),offsetof(FishVertex,ray));
         attrib(0,3,sizeof(FishVertex),offsetof(FishVertex,p));
         attrib(1,3,sizeof(FishVertex),offsetof(FishVertex,n));
         attrib(2,4,sizeof(FishVertex),offsetof(FishVertex,u));
@@ -51,6 +53,9 @@ enum FishPart { Body=0, DorsalFin=1, SoftDorsal=2, AnalFin=3, TailFin=4, Pectora
 
 struct FishBuilder: Mesh<FishVertex> {
     const Spec* sp=nullptr;
+    // A coarse copy of a fish stands in for it in the distance and in shadows.
+    bool coarse=false;
+    bool fine() const {return sp->detail && !coarse;}
     struct Slice {float top,bottom,width;};
     Slice slice(float s) const {
         auto& b=sp->body;
@@ -78,11 +83,11 @@ struct FishBuilder: Mesh<FishVertex> {
         Z*=1-sp->keel*Y*Y;
         return {x(s),c+hh*Y,q.width*Z};
     }
-    void add(V p,V n,float u,float v,float mat,float flex) {
-        vertices.push_back({p,unit(n),u,v,mat,flex});
+    void add(V p,V n,float u,float v,float mat,float flex,V ray={0,0,0}) {
+        vertices.push_back({p,unit(n),u,v,mat,flex,ray});
     }
     void body() {
-        int rings=sp->rings, sides=sp->sides;
+        int rings=coarse?std::max(6,sp->rings/4):sp->rings, sides=coarse?(sp->detail?10:6):sp->sides;
         for(int i=0;i<=rings;++i) {
             float t=i/float(rings), s;
             // Concentrate rings around the rounded snout.
@@ -114,7 +119,7 @@ struct FishBuilder: Mesh<FishVertex> {
             V axis=unit({.32f,.12f*h,side});
             V u=unit(cross(axis,{0,1,0})), w=cross(u,axis);
             V centre={x(sp->eyeS),sp->eyeY,side*(z-r*.5f)};
-            int rows=sp->detail?10:4, cols=sp->detail?18:8;
+            int rows=fine()?10:4, cols=fine()?18:8;
             for(int i=0;i<=rows;++i) for(int j=0;j<=cols;++j) {
                 // The sphere is parameterised inside out; reverse the winding.
                 if(i<rows && j<cols) {
@@ -136,7 +141,7 @@ struct FishBuilder: Mesh<FishVertex> {
     // Median fins on the back or belly. The rays rake backwards.
     void median(const Fin& f,int mat,bool below,int rows=28,int cols=6) {
         if(!f.on()) return;
-        if(!sp->detail) {rows=std::max(4,rows/3); cols=std::max(1,cols/3);}
+        if(!fine()) {rows=std::max(4,rows/(coarse?6:3)); cols=coarse?1:std::max(1,cols/3);}
         for(int i=0;i<=rows;++i) {
             float t=i/float(rows), s=lerpf(f.s0,f.s1,t);
             auto q=slice(s);
@@ -149,7 +154,7 @@ struct FishBuilder: Mesh<FishVertex> {
                 float v=j/float(cols);
                 V p=V{x(s),y0,0}+dir*(h*v);
                 p.x-=h*.06f*v*v; // slight curvature of the rays
-                add(p,{0,0,1},t,v,float(mat),v);
+                add(p,{0,0,1},t,v,float(mat),v,p-V{x(s),y0,0});
             }
         }
     }
@@ -158,7 +163,7 @@ struct FishBuilder: Mesh<FishVertex> {
         float sb=sp->bodyEnd-.035f;
         auto q=slice(sb);
         float mid=(q.top+q.bottom)*.5f, ph=(q.top-q.bottom)*.5f*.98f;
-        int rows=sp->detail?24:8, cols=sp->detail?8:3;
+        int rows=fine()?24:coarse?4:8, cols=fine()?8:coarse?1:3;
         for(int i=0;i<=rows;++i) {
             float th=i*2.f/rows-1;
             float e=1-c.fork*powf(1-fabsf(th),c.sharp);
@@ -178,7 +183,7 @@ struct FishBuilder: Mesh<FishVertex> {
         if(!f.on()) return;
         auto q=slice(f.s);
         float c=(q.top+q.bottom)*.5f, hh=(q.top-q.bottom)*.5f;
-        int rows=sp->detail?10:3, cols=sp->detail?7:2;
+        int rows=fine()?10:coarse?2:3, cols=fine()?7:coarse?1:2;
         for(float side:{1.f,-1.f}) {
             for(int i=0;i<=rows;++i) {
                 float t=i/float(rows);
@@ -200,7 +205,7 @@ struct FishBuilder: Mesh<FishVertex> {
                     float v=j/float(cols);
                     V p=base+dir*(len*v);
                     p.z+=side*len*.12f*v*v;
-                    add(p,{0,ventral?-.3f:.2f,side},t,v,float(mat),v);
+                    add(p,{0,ventral?-.3f:.2f,side},t,v,float(mat),v,p-base);
                 }
             }
         }
@@ -260,7 +265,7 @@ struct FishBuilder: Mesh<FishVertex> {
             rod(a,{x(.07f)-.02f,q.top+sp->lure*.95f,0},b,.006f,.003f,Lure,18,7);
             bulb(b,.022f,Bulb);
         }
-        if(sp->teeth>0) {
+        if(sp->teeth>0 && !coarse) {
             // Needle teeth around the gape of the mouth.
             for(int k=0;k<sp->teeth;++k) {
                 float f=(k+.5f)/sp->teeth;
@@ -279,13 +284,14 @@ struct FishBuilder: Mesh<FishVertex> {
         }
     }
     struct Parts {Batch body,fins;};
-    Parts build(const Spec& s) {
+    Parts build(const Spec& s,bool simple=false) {
         sp=&s;
+        coarse=simple;
         int start=indices.size();
         body();
-        eyes();
+        if(!coarse) eyes();
         int mid=indices.size();
-        extras();
+        if(!coarse || sp->bill>0 || sp->lure>0) extras();
         median(s.dorsal,DorsalFin,false);
         median(s.dorsal2,SoftDorsal,false);
         median(s.anal,AnalFin,true);
@@ -293,7 +299,7 @@ struct FishBuilder: Mesh<FishVertex> {
         tail();
         paired(s.pectoral,Pectoral,false);
         paired(s.pelvic,Pelvic,true);
-        finlets();
+        if(!coarse) finlets();
         return {{start,mid-start},{mid,int(indices.size())-mid}};
     }
 };
@@ -303,16 +309,19 @@ struct FishInstance {
     float fx,fy,fz,phase;
     float ux,uy,uz,amp;
     float turn,seed,fin,glow;
+    float trail,spread,fold,scull;
 };
 
 constexpr auto fishVS=R"glsl(
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec4 aData;
+layout(location=3) in vec3 aRay;
 layout(location=4) in vec4 iPos;
 layout(location=5) in vec4 iFwd;
 layout(location=6) in vec4 iUp;
 layout(location=7) in vec4 iMisc;
+layout(location=8) in vec4 iGait; // bend of the tail, pectorals spread, fins folded, rowing
 uniform vec4 swim; // waves per length, stiffness, pivot, amplitude
 out vec3 vWorld,vNormal,vLocal;
 out vec4 vData;
@@ -325,20 +334,35 @@ void main() {
     float phase=iFwd.w, amp=iUp.w*swim.w, turn=iMisc.x, flex=aData.w;
     float s=clamp(swim.z-p.x,-.2,1.15);
     if(mat==5) {
-        float beat=sin(iMisc.z), side=sign(p.z);
-        p.z+=side*flex*.045*(.35+.65*(.5+.5*beat));
-        p.x+=flex*.018*beat;
-        p.y+=flex*.012*cos(iMisc.z);
-        n.x-=.4*beat*side*n.z;
+        // Pectorals turn about their roots: laid back at speed, spread to
+        // brake, and rowing with a feathered stroke when the fish hangs still.
+        float side=n.z<0.?-1.:1.;
+        float a=1.05*iGait.y-.22*iGait.z+iGait.w*.6*sin(iMisc.z-1.3*aData.x+.35*side);
+        vec2 q=vec2(-aRay.x,aRay.z*side);
+        float back=atan(q.y,max(q.x,1e-5));
+        a=max(a,.10-back);
+        float ca=cos(a), sa=sin(a);
+        vec2 r=vec2(q.x*ca-q.y*sa,q.x*sa+q.y*ca);
+        vec3 ray=vec3(-r.x,aRay.y*(1.-.35*iGait.z)+length(q)*.22*iGait.w*cos(iMisc.z-1.3*aData.x),r.y*side);
+        p+=ray-aRay;
+        n=vec3(n.x*ca-n.z*sa*side,n.y,n.z*ca+n.x*sa*side);
     } else if(mat==6) {
-        p.z+=sign(p.z)*flex*.012*(1.+sin(iMisc.z*.7));
+        p.z+=sign(p.z)*flex*(.012*(1.+sin(iMisc.z*.7))+.05*iGait.y);
+        p.y-=aRay.y*(.45*iGait.z-.2*iGait.y);
     } else if((mat>=1 && mat<=4) || mat==7 || mat==13) {
-        p.z+=flex*flex*.016*amp*sin(phase-6.*s-1.3);
+        if(mat!=4 && mat!=13) {
+            // The dorsal fin folds back at speed; stiffer ones barely move.
+            float f=iGait.z*(mat==1?1.:.3);
+            p.y-=aRay.y*.86*f;
+            p.x-=abs(aRay.y)*.4*f;
+        }
+        p.z+=flex*flex*(.016*amp*sin(phase-6.*s-1.3)-.012*clamp(turn,-1.5,1.5));
     } else if(mat==10 || mat==11) {
         p.x+=flex*.012*sin(TIME*1.7+iMisc.y*6.);
         p.y+=flex*.008*sin(TIME*2.3+iMisc.y*9.);
     }
-    // Travelling wave plus the arc of a turn. Each cross-section is rotated
+    // Travelling wave plus the arc of a turn, which starts at the head and
+    // runs back to the tail as the fish follows it. Each section is rotated
     // to remain perpendicular to the bent spine.
     float k=6.2831853*swim.x;
     float ss=max(s,0.);
@@ -349,8 +373,9 @@ void main() {
     float bend=A*env*sin(w);
     float slope=A*(denv*sin(w)-env*k*cos(w));
     float r=s-swim.z;
-    bend+=.5*turn*r*r;
-    slope+=turn*r;
+    float k1=iGait.x-turn, k0=turn+k1*swim.z;
+    bend+=r*r*(.5*k0+k1*r/6.);
+    slope+=r*(k0+.5*k1*r);
     float fx=-slope;
     float c=inversesqrt(1.+fx*fx), sn=fx*c;
     vec3 q=vec3(p.x-sn*p.z,p.y,bend+c*p.z);
@@ -515,153 +540,227 @@ void main() {
 
 struct FishKit {
     std::vector<Spec> specs;
-    std::vector<FishBuilder::Parts> parts;
-    std::vector<std::vector<FishInstance>> lists;
-    std::vector<int> first;
+    std::vector<FishBuilder::Parts> parts,simple;
     GLuint vao=0,inst=0;
     Shader main,shadow;
+private:
+    // Per species: close fish, then distant ones, then those out of view, which
+    // still cast shadows.
+    struct Range {int first=0,close=0,visible=0,all=0;};
+    std::vector<std::array<std::vector<FishInstance>,3>> lists;
+    std::vector<Range> ranges;
+    std::vector<FishInstance> packed;
+    struct Uniforms {GLint swim=-1,species=-1,eye=-1;} uMain,uShadow;
+    Camera view;
+    float pixels=1; // per unit of size over distance
+    size_t room=0;
+public:
     void init(const std::vector<Spec>& s,const char* env,const char* paint) {
         specs=s;
         FishBuilder b;
         for(auto& sp:specs) parts.push_back(b.build(sp));
+        for(auto& sp:specs) simple.push_back(b.build(sp,true));
         vao=b.upload();
         glGenBuffers(1,&inst);
         glBindBuffer(GL_ARRAY_BUFFER,inst);
-        for(int i=0;i<4;++i) {
+        for(int i=0;i<5;++i) {
             glEnableVertexAttribArray(4+i);
             glVertexAttribDivisor(4+i,1);
         }
         glBindVertexArray(0);
         lists.resize(specs.size());
-        first.resize(specs.size());
+        ranges.resize(specs.size());
         std::string fs=fishFS;
         fs.replace(fs.find("PAINT_CODE"),10,paint);
         main.build(env,"",fishVS,fs.c_str(),"fish");
         shadow.build(env,"#define SHADOW_PASS",fishVS,fs.c_str(),"fish shadow");
+        for(auto* p:{&main,&shadow})
+            (p==&main?uMain:uShadow)=Uniforms{p->loc("swim"),p->loc("species"),p->loc("eyeInfo")};
     }
-    void clear() {for(auto& l:lists) l.clear();}
+    // Start a frame seen by this camera at a height in pixels.
+    void begin(const Camera& c,int height) {
+        for(auto& l:lists) for(auto& k:l) k.clear();
+        view=c;
+        pixels=height/(2*tanf(c.fovy*.5f));
+    }
+    void add(int species,const FishInstance& f) {
+        V p={f.px,f.py,f.pz};
+        float size=f.size*(1+specs[species].bill);
+        int k=2;
+        if(view.sees(p,size*.75f)) {
+            float d=std::max(.05f,dot(p-view.pos,view.fwd));
+            k=f.size*pixels/d<48?1:0;
+        }
+        lists[species][k].push_back(f);
+    }
     void upload() {
-        std::vector<FishInstance> all;
+        packed.clear();
         for(size_t i=0;i<lists.size();++i) {
-            first[i]=all.size();
-            all.insert(all.end(),lists[i].begin(),lists[i].end());
+            auto& l=lists[i];
+            ranges[i]={int(packed.size()),int(l[0].size()),int(l[0].size()+l[1].size()),
+                       int(l[0].size()+l[1].size()+l[2].size())};
+            for(auto& k:l) packed.insert(packed.end(),k.begin(),k.end());
         }
         glBindBuffer(GL_ARRAY_BUFFER,inst);
-        glBufferData(GL_ARRAY_BUFFER,all.size()*sizeof(FishInstance),nullptr,GL_STREAM_DRAW);
-        glBufferSubData(GL_ARRAY_BUFFER,0,all.size()*sizeof(FishInstance),all.data());
+        room=std::max(room,packed.size());
+        glBufferData(GL_ARRAY_BUFFER,room*sizeof(FishInstance),nullptr,GL_STREAM_DRAW);
+        glBufferSubData(GL_ARRAY_BUFFER,0,packed.size()*sizeof(FishInstance),packed.data());
     }
-    void draw(bool shadowPass) {
+private:
+    void some(const FishBuilder::Parts& mesh,int first,int count,bool cull) {
+        if(count<=0) return;
+        for(int k=0;k<5;++k)
+            glVertexAttribPointer(4+k,4,GL_FLOAT,GL_FALSE,sizeof(FishInstance),
+                reinterpret_cast<void*>(first*sizeof(FishInstance)+k*16));
+        if(cull) glEnable(GL_CULL_FACE);
+        mesh.body.draw(count);
+        glDisable(GL_CULL_FACE);
+        mesh.fins.draw(count);
+    }
+public:
+    // The shadow pass draws every fish, coarsely. So does everyone=true, for
+    // reflections, which show fish the camera doesn't.
+    void draw(bool shadowPass,bool everyone=false) {
         auto& program=shadowPass?shadow:main;
+        auto& u=shadowPass?uShadow:uMain;
         program.use();
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,inst);
         if(!shadowPass) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         for(size_t i=0;i<specs.size();++i) {
-            int n=lists[i].size();
-            if(!n) continue;
-            for(int k=0;k<4;++k)
-                glVertexAttribPointer(4+k,4,GL_FLOAT,GL_FALSE,sizeof(FishInstance),
-                    reinterpret_cast<void*>(first[i]*sizeof(FishInstance)+k*16));
+            const Range& r=ranges[i];
+            if(!r.all) continue;
             auto& s=specs[i];
-            glUniform4f(program.loc("swim"),s.waves,s.stiffness,s.pivot,s.amplitude);
-            glUniform1i(program.loc("species"),int(i));
-            glUniform4f(program.loc("eyeInfo"),s.iris.x,s.iris.y,s.iris.z,s.pupil);
-            if(!shadowPass) glEnable(GL_CULL_FACE);
-            parts[i].body.draw(n);
-            glDisable(GL_CULL_FACE);
-            parts[i].fins.draw(n);
+            glUniform4f(u.swim,s.waves,s.stiffness,s.pivot,s.amplitude);
+            glUniform1i(u.species,int(i));
+            glUniform4f(u.eye,s.iris.x,s.iris.y,s.iris.z,s.pupil);
+            if(shadowPass || everyone) some(simple[i],r.first,r.all,!shadowPass);
+            else {
+                some(parts[i],r.first,r.close,true);
+                some(simple[i],r.first+r.close,r.visible-r.close,true);
+            }
         }
         glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         glBindVertexArray(0);
     }
 };
 
+// How a species moves.
+struct Gait {
+    float stride=.65f;  // body lengths covered by one beat of the tail
+    float coast=0;      // 0 beats steadily, 1 swims in bursts and glides between them
+    float idle=.4f;     // tail beats per second when hanging still
+    float row=1;        // how much it rows with its pectorals when slow
+    float fold=.5f;     // how far the dorsal fin folds at speed
+    float furl=0;       // how far it stays folded at any speed
+    float lean=.35f;    // how much it banks into a turn
+    float supple=1;     // how much the body bends in a turn
+};
+
 // Kinematics shared by all scenes. A swimmer is steered by turning its
-// velocity at a limited rate, which gives natural arcs.
+// velocity at a limited rate, which gives natural arcs. The turn itself builds
+// up and dies away, and the tail, fins and body follow from what the fish is
+// doing: beating, gliding, braking, rowing in place.
 struct Swimmer {
     V p{},v{1,0,0};
     V fwd{1,0,0},up{0,1,0};
-    float size=.3f,phase=0,amp=1,turn=0,seed=0,finPhase=0,glow=0;
+    float size=.3f,phase=0,amp=.6f,turn=0,seed=0,finPhase=0,glow=0;
     float cruise=.3f,maxTurn=1.4f,maxPitch=.5f,accel=.6f;
     float beatScale=1;
     int species=0;
     V goal{};
     double goalTime=-1;
+    Gait gait;
+    float girth=.13f;            // half its thickness, in body lengths
+    V spin{};                    // angular velocity
+    float trail=0,spread=0,fold=0,scull=0,brake=0,push=0;
+    bool gliding=false;
+    float fear=0,calm=0;         // alarm, and a pause before it can be alarmed again
+    V way{1,0,0};                // World::guide: the detour it has chosen
+    float detour=0,look=0;
     void steer(V desired,float dt) {
         float want=length(desired);
         float speed=length(v);
         V cur=speed>1e-5f?v*(1/speed):fwd;
+        V wish{};
+        const float quick=maxTurn*(1+2.5f*fear);
         if(want>1e-5f) {
             V d=desired*(1/want);
-            float c=std::clamp(dot(cur,d),-1.f,1.f);
-            float angle=acosf(c);
-            if(angle>1e-4f) {
-                V axis=cross(cur,d);
-                if(length(axis)<1e-5f) axis=up;
-                axis=unit(axis);
-                cur=rotate(cur,axis,std::min(angle,maxTurn*dt));
-            }
+            float angle=acosf(std::clamp(dot(cur,d),-1.f,1.f));
+            V axis=cross(cur,d);
+            if(length(axis)<1e-4f) axis=up;
+            if(angle>1e-4f) wish=unit(axis)*std::min(angle*4.5f,quick);
         }
+        spin=mix(spin,wish,1-expf(-dt*(5+2.2f*quick)));
+        float rate=length(spin);
+        if(rate>1e-5f) cur=rotate(cur,spin*(1/rate),rate*dt);
         float lim=sinf(maxPitch);
         if(fabsf(cur.y)>lim) {
             float h=sqrtf(cur.x*cur.x+cur.z*cur.z);
             float k=sqrtf(1-lim*lim)/std::max(h,1e-4f);
             cur={cur.x*k,std::copysign(lim,cur.y),cur.z*k};
         }
-        speed+=std::clamp(want-speed,-accel*dt*1.5f,accel*dt);
-        v=cur*std::max(speed,.01f);
+        const float was=speed, surge=accel*(1+5*fear);
+        // Beat until a little too fast, then hold still and glide on.
+        if(gait.coast>0 && want>size*.35f && fear<.2f) {
+            if(gliding) gliding=speed>want*(1-.32f*gait.coast) && rate<maxTurn*.6f;
+            else gliding=speed>want*(1+.16f*gait.coast);
+        } else gliding=false;
+        if(gliding) speed-=speed*speed*.22f/size*dt;
+        else {
+            float aim=want*(1+(gait.coast>0?.24f*gait.coast:0.f));
+            speed+=std::clamp(aim-speed,-surge*dt*1.5f,surge*dt);
+        }
+        speed=std::max(speed,.01f);
+        float slow=!gliding && want<speed*.8f?sat((1-want/speed)*1.6f)*sat(speed/size*1.5f):0;
+        brake+=(slow-brake)*(1-expf(-dt*6));
+        push+=((speed-was)/(dt*size)-push)*(1-expf(-dt*8));
+        v=cur*speed;
+        fear=std::max(0.f,fear-dt*.8f);
+        if(fear>.5f) calm=-1;             // busy fleeing
+        else if(calm<0 && fear<.1f) calm=2.5f; // then hard to startle for a while
+        else if(calm>0) calm=std::max(0.f,calm-dt);
     }
+    void startle(float how) {if(calm<=0) fear=std::max(fear,how);}
     void move(float dt) {p=p+v*dt;}
     // Update the body frame and swimming rhythm from the velocity history.
     void animate(float dt) {
         float speed=length(v);
         V f=speed>1e-4f?v*(1/speed):fwd;
         V prev=fwd;
-        fwd=unit(mix(fwd,f,1-expf(-dt*10)));
+        fwd=unit(mix(fwd,f,1-expf(-dt*14)));
         V right=cross(fwd,{0,1,0});
         float rl=length(right);
         right=rl>1e-4f?right*(1/rl):cross(fwd,up);
         float yaw=-dot(cross(prev,fwd),{0,1,0})/std::max(dt,1e-4f);
-        float curvature=std::clamp(yaw/std::max(speed,.06f)*size,-2.2f,2.2f);
-        turn+=(curvature-turn)*(1-expf(-dt*6));
-        float bank=std::clamp(-yaw*.35f,-.5f,.5f);
+        float rate=speed/size;
+        // Slow fish pivot on their fins; the body only curls so far.
+        float curl=std::clamp(yaw/std::max(speed,size*.45f)*size*gait.supple,-1.9f,1.9f);
+        turn+=(curl-turn)*(1-expf(-dt*9));
+        trail+=(turn-trail)*(1-expf(-dt/std::clamp(.45f/std::max(rate,.05f),.10f,.55f)));
+        float bank=std::clamp(-yaw*gait.lean,-.7f,.7f);
         V level=unit(cross(right,fwd));
         V target=rotate(level,fwd,bank);
-        up=unit(mix(up,target,1-expf(-dt*4)));
+        up=unit(mix(up,target,1-expf(-dt*5)));
         up=unit(up-fwd*dot(up,fwd));
-        float rate=speed/size;
-        float hz=std::min(5.5f,(.9f+1.25f*rate)*beatScale);
-        phase=fmodf(phase+dt*tau*hz,tau*64);
-        float effort=std::clamp(.5f+.32f*rate+fabsf(turn)*.35f,.45f,1.35f);
-        amp+=(effort-amp)*(1-expf(-dt*3));
-        finPhase=fmodf(finPhase+dt*(2.2f+4.f*std::max(0.f,.6f-rate)),tau*64);
+        // Tail beats follow the speed, one stride of water per beat.
+        const float still=1-step01(.12f,.65f,rate), drive=sat(push*.6f);
+        float hz=std::min(6.f,std::max(gait.idle,rate/gait.stride)*beatScale*(1+.25f*drive));
+        float effort=gliding?.06f:.13f+.62f*step01(0,.95f,rate)+.25f*step01(1,4,rate)+.3f*drive;
+        effort=std::min(1.25f,effort*(1-.6f*brake)+.16f*fabsf(turn));
+        amp+=(effort-amp)*(1-expf(-dt*(gliding?4.5f:6.f)));
+        phase=fmodf(phase+dt*tau*hz*(gliding?.35f:1.f),tau*64);
+        spread+=(std::min(1.f,brake+.45f*still+.25f*sat(fabsf(yaw)-.5f))-spread)*(1-expf(-dt*7));
+        scull+=(gait.row*(still*(1-.6f*brake)+.12f)-scull)*(1-expf(-dt*4));
+        fold+=(std::max(gait.furl,gait.fold*step01(.5f,2.4f,rate)*(1-brake)*(1-.5f*sat(fabsf(turn))))-fold)*(1-expf(-dt*4));
+        finPhase=fmodf(finPhase+dt*tau*(1.1f+.9f*still)/(1+size*.8f),tau*64);
     }
-    FishInstance instance() const {
-        return {p.x,p.y,p.z,size,fwd.x,fwd.y,fwd.z,phase,up.x,up.y,up.z,amp,turn,seed,finPhase,glow};
+    // The fish as drawn, carried on by the time since the last step.
+    FishInstance instance(float ahead=0) const {
+        V q=p+v*ahead;
+        return {q.x,q.y,q.z,size,fwd.x,fwd.y,fwd.z,phase,up.x,up.y,up.z,amp,turn,seed,finPhase,glow,
+                trail,spread,fold,scull};
     }
 };
 
-// Uniform grid for neighbour queries in large schools.
-struct Grid {
-    float cellSize=1;
-    std::vector<int> head,next;
-    int mask=4095;
-    unsigned key(int x,int y,int z) const {
-        return (unsigned(x)*73856093u^unsigned(y)*19349663u^unsigned(z)*83492791u)&mask;
-    }
-    void build(const std::vector<Swimmer>& f,float cs) {
-        cellSize=cs;
-        head.assign(mask+1,-1);
-        next.assign(f.size(),-1);
-        for(size_t i=0;i<f.size();++i) {
-            auto& p=f[i].p;
-            unsigned k=key(int(floorf(p.x/cs)),int(floorf(p.y/cs)),int(floorf(p.z/cs)));
-            next[i]=head[k]; head[k]=int(i);
-        }
-    }
-    template<class F> void near(V p,F fn) const {
-        int x=int(floorf(p.x/cellSize)),y=int(floorf(p.y/cellSize)),z=int(floorf(p.z/cellSize));
-        for(int dz=-1;dz<=1;++dz) for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx)
-            for(int i=head[key(x+dx,y+dy,z+dz)];i>=0;i=next[i]) fn(i);
-    }
-};
+#include "navigate.hpp"

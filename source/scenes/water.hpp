@@ -21,6 +21,9 @@ vec3 sunLight(vec3 p) {
     float depth=max(0.,SURFACE-p.y);
     vec3 T=exp(-SIGMA*depth/sunDir.y*.85);
     float c=causticAt(p,CAUSTIC_SCALE);
+#ifdef CAUSTIC_FADE
+    c*=exp(-CAUSTIC_FADE*distance(p,camPos.xyz)); // calms a busy background
+#endif
     return lightColor()*T*max(.12,.72+CAUSTIC_GAIN*c);
 }
 vec3 ambientLight(vec3 n,vec3 p) {
@@ -175,20 +178,23 @@ void main() {
 // Light shafts: in-scattered sunlight integrated along each view ray, with
 // the shadow map for occluders and the caustic pattern for the shafts.
 constexpr auto waterVolumeFS=R"glsl(
-uniform sampler2D depthTex;
+#ifndef SHAFT_STEPS
+#define SHAFT_STEPS 10
+#endif
+uniform sampler2DMS depthTex;
 in vec2 uv;
 out vec4 pixel;
 void main() {
     vec3 d=viewRay(uv*2.-1.);
-    float z=texture(depthTex,uv).r;
+    float z=texelFetch(depthTex,ivec2(uv*textureSize(depthTex)),0).r;
     float n=clipInfo.x, f=clipInfo.y;
     float lin=2.*n*f/(f+n-(z*2.-1.)*(f-n));
     float dist=z>=1.?f:lin/max(dot(d,camFwd.xyz),.05);
     if(d.y>0.) dist=min(dist,(SURFACE-camPos.y)/d.y);
     dist=min(dist,SHAFT_RANGE);
-    const int N=32;
+    const int N=SHAFT_STEPS;
     float dt=dist/float(N);
-    float j=ign(gl_FragCoord.xy);
+    float j=cell(gl_FragCoord.xy);
     float mu=dot(d,sunDir.xyz);
     float g=.72;
     float phase=(1.-g*g)/pow(1.+g*g-2.*g*mu,1.5)*.08+.02;
@@ -208,7 +214,7 @@ void main() {
         float vis=(sc.x>0. && sc.x<1. && sc.y>0. && sc.y<1. && sc.z<1.)?texture(shadowTex,sc-vec3(0,0,.002)):1.;
         acc+=vis*shaft*exp(-SIGMA*(depth/sunDir.y+t));
     }
-    pixel=vec4(acc*dt*phase*lightColor()*SHAFT_RGB,1.);
+    pixel=vec4(acc*dt*phase*lightColor()*SHAFT_RGB,dist);
 }
 )glsl";
 
@@ -218,8 +224,14 @@ struct Mirror {
     GLuint fbo=0,tex=0,depth=0;
     int w=0,h=0;
     void init(int W,int H) {
+        if(w==(W+1)/2 && h==(H+1)/2) return;
+        if(fbo) {
+            glDeleteFramebuffers(1,&fbo);
+            glDeleteRenderbuffers(1,&depth);
+            glDeleteTextures(1,&tex);
+        }
         w=(W+1)/2; h=(H+1)/2;
-        tex=makeTexture2D(3,w,h,GL_RGBA16F,GL_RGBA,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
+        tex=makeTexture2D(3,w,h,HDR,GL_RGB,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
         glGenRenderbuffers(1,&depth);
         glBindRenderbuffer(GL_RENDERBUFFER,depth);
         glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,w,h);
@@ -279,13 +291,9 @@ struct Water {
         f.d.drift[0]=fmodf(tf*.013f,1); f.d.drift[1]=fmodf(tf*.007f,1);
         f.d.drift[2]=fmodf(-tf*.009f,1); f.d.drift[3]=fmodf(tf*.011f,1);
     }
+    // Call after the opaque geometry: only the water still in view is shaded.
     void drawBackground(const Pipeline& p) const {
-        glDisable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
-        background.use();
-        p.fullscreen();
-        glEnable(GL_DEPTH_TEST);
-        glDepthMask(GL_TRUE);
+        p.behind(background);
     }
     // count drifting particles, plus glowPer flashing plankton around each
     // of the six glow sources.

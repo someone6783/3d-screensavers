@@ -17,6 +17,8 @@ struct Stone {
 };
 struct Habitat : Mesh<Stone> {
     enum Type { Sand, Limestone, Staghorn, Sponge, Anemone, Plate, Colony };
+    std::vector<V> sites;
+    static float sway(const Stone& v) {return v.material==Anemone?.027f:0.f;}
     unsigned seed=163855;
     float rnd() {return noise(++seed);}
     float between(float a,float b) {return a+rnd()*(b-a);}
@@ -26,13 +28,17 @@ struct Habitat : Mesh<Stone> {
             uint8_t(sat(c.x)*255),uint8_t(sat(c.y)*255),uint8_t(sat(c.z)*255),
             uint8_t(material),uint16_t(sat(grow)*65535)});
     }
-    void seabed() {
+    void seabed(float width) {
         auto floor=[](float x,float z) {
             return .605f+.029f*sinf(3*x+2*z)+.018f*sinf(9*z-2*x)+.012f*cosf(x*8+z*4);
         };
-        for(int i=0;i<=44;++i) for(int j=0;j<=80;++j) {
-            cell(i,j,44,80);
-            float z=1.95f+i*.099f,x=(j/40.f-1)*1.13f*z;
+        float slope=std::max(.48f,1.04f*width+.17f);
+        // Rows spread out with distance until the sand is lost in blue.
+        int cols=std::max(48,int(80*slope));
+        constexpr int rows=72;
+        for(int i=0;i<=rows;++i) for(int j=0;j<=cols;++j) {
+            cell(i,j,rows,cols);
+            float z=1.95f*powf(8.2f,i/float(rows)),x=(2.f*j/cols-1)*slope*z;
             float dx=floor(x-.01f,z)-floor(x+.01f,z);
             float dz=floor(x,z-.01f)-floor(x,z+.01f);
             add({x,floor(x,z),z},{-dx,-.02f,-dz},{.84f,.79f,.65f},Sand);
@@ -149,6 +155,7 @@ struct Habitat : Mesh<Stone> {
     }
 
     void tree(V p,float scale,V color,int stems=4) {
+        sites.push_back(p-V{0,scale,0});
         // Continue the central stalk into the irregular rock below it.
         tube(p+V{0,.19f,0},p-V{0,scale*.06f,0},V{0,0,0},scale*.129f,scale*.066f,
              color*.22f,color*.65f,Staghorn);
@@ -158,6 +165,7 @@ struct Habitat : Mesh<Stone> {
         }
     }
     void sponges(V p,float scale,V c) {
+        sites.push_back(p-V{0,scale,0});
         for(int i=0;i<9;++i) {
             V d=ring(tau*.38196f*i)*(.13f*sqrtf(i));
             float r=scale*between(.075f,.148f);
@@ -176,15 +184,16 @@ struct Habitat : Mesh<Stone> {
         }
     }
 
-    void plates(V base,float size,V c) {
+    void plates(V base,float size,V c,int around=48) {
+        sites.push_back(base-V{0,size*.71f,0});
         rock(base+V{0,.07f,0},{size*.59f,size*.76f,size*.53f},c*.74f,10);
         for(int k=0;k<6;++k) {
             V p=base+V{0,-.142f*k*size,0}+ring(k*2.4f)*size*.39f;
             float r=between(.64f,1.f)*size*(1-.047f*k);
             tube(base+V{0,.13f,0},p+V{0,.052f,0},ring(k)*.025f,size*.22f,size*.16f,c*.4f,c*.7f,Staghorn);
-            for(int i=0;i<=8;++i) for(int j=0;j<=48;++j) {
-                cell(i,j,8,48);
-                float a=tau*j/48, f=i<=5?i*.2f:(8-i)/3.f;
+            for(int i=0;i<=8;++i) for(int j=0;j<=around;++j) {
+                cell(i,j,8,around);
+                float a=tau*j/around, f=i<=5?i*.2f:(8-i)/3.f;
                 V d=ring(a);
                 float w=.046f*sinf(5*a+k)+.025f*sinf(9*a-k)+.012f*cosf(17*a);
                 V q=p+d*(r*f*(1+w));
@@ -209,7 +218,7 @@ struct Habitat : Mesh<Stone> {
     }
     void build(float width) {
         vertices.reserve(180000); indices.reserve(786432);
-        seabed();
+        seabed(width);
         // Reef shelves frame a sandy channel. Some sit in front of the
         // swimmers, others extend behind the schools in the middle distance.
         for(int i=0;i<81;++i) {
@@ -228,6 +237,12 @@ struct Habitat : Mesh<Stone> {
                 if(i%2) plates(p+V{0,-.33f,0},.33f,peach);
                 else tree(p+V{0,-.26f,0},.31f,side<0?mauve:gold,2);
             }
+        }
+        if(width>1.18f) for(float side:{-1.f,1.f}) {
+            V p={.91f*width*side,.58f,2.39f+.22f*side};
+            mound(p,.42f);
+            tree(p-V{0,.29f,0},.25f,side<0?gold:mauve,3);
+            sponges(p+V{.21f*side,-.21f,-.13f},.2f,peach);
         }
         auto at=[&](float x,float y,float z) {return V{x*width,y,z};};
         mound(at(-1.74f,.63f,2.80f),.50f);
@@ -255,5 +270,33 @@ struct Habitat : Mesh<Stone> {
         mound(at(.29f,.64f,1.98f),.284f);
         tree(at(.33f,.47f,1.97f),.157f,{.98f,.31f,.29f},3);
         polyps(at(.16f,.529f,1.96f),.102f,{.31f,.29f,.72f},{.97f,.71f,1.f});
+    }
+    // The reef carries on past the swimmers. These heads stand beyond the
+    // outermost shoal, so they only need enough detail for an outline.
+    void distance(float width) {
+        constexpr V tones[]={{.62f,.42f,.24f},{.40f,.52f,.28f},{.58f,.30f,.34f},{.36f,.38f,.62f}};
+        int count=std::max(7,int(22*width));
+        for(int i=0;i<count;++i) {
+            // Low-discrepancy spacing over depth, with a channel left open.
+            float u=fmodf(i*.61803f+.31f,1.f)*2-1, z=6.95f+6.4f*fmodf(i*.7549f+.17f,1.f);
+            float s=between(.55f,.95f)*(.78f+.055f*z), tall=between(.62f,1.12f)*(.6f+.6f*fabsf(u));
+            z=std::max(z,6.48f+1.1f*s); // clear of the distant shoal's water
+            float half=(1.02f*width+.10f)*z;
+            float x=std::copysign(.17f+.83f*fabsf(u),u)*half;
+            V p={x,.66f,z},c=tones[i%4];
+            rock(p,{s,s*tall,s*.72f},c*.8f,12);
+            for(int k=0;k<6;++k) {
+                float r=s*between(.26f,.52f);
+                V d=ring(k*2.4f+u)*between(.5f,1.1f);
+                rock(p+V{d.x*s,-.55f*s*tall*std::max(0.f,1.25f-dot(d,d)),d.z*s*.6f},{r,r*between(.7f,1.4f),r*.8f},c*.75f,6);
+            }
+            float top=p.y-s*tall*.86f;
+            if(i%3==0) plates({x+.1f*s,top,z-.12f},s*.46f,tones[(i+1)%4],26);
+            else if(i%3==1) tree({x-.1f*s,top+.02f,z-.1f},s*.42f,tones[(i+2)%4],3);
+            else for(int k=0;k<5;++k) {
+                V foot={x+s*(k-2)*.17f,top+.10f*s,z-.1f+.06f*(k%2)};
+                tube(foot,foot-V{s*.05f*(2-k),s*between(.24f,.5f),0},{0,0,0},s*.055f,s*.062f,c*.5f,c*1.1f,Sponge,k);
+            }
+        }
     }
 };
