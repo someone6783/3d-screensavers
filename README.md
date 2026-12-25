@@ -80,3 +80,7 @@ source/build/testpond --night --benchmark 30
 ```
 
 The [Fish Tank](source/art/tank-prompts.md) and [Koi Pond](source/art/pond-prompts.md) artwork notes link to the original texture sources and include their generation prompts.
+
+## Licence
+
+Free to use, change and share for any noncommercial purpose, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Commercial use isn't allowed.
