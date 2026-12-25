@@ -132,7 +132,7 @@ class Brightness:
         """Restores the earlier levels before the program exits."""
         self.quitting = True
         self.restore()
-        self.thread.join(20)
+        self.thread.join(40)
 
     @staticmethod
     def ddcutil(*args):
@@ -165,8 +165,12 @@ class Brightness:
 
     def write(self, bus, value):
         self.ddcutil('setvcp', '10', str(value), '--bus', bus)
-        now = self.read(bus)
-        return now is not None and now[0] == value
+        for _ in range(3):
+            now = self.read(bus)
+            if now is not None:
+                return now[0] == value
+            time.sleep(1)  # the monitor is busy
+        return False
 
     def apply(self, level):
         """One pass over the monitors. True once all are as wanted."""
@@ -224,14 +228,14 @@ class Brightness:
             if tries:
                 if tries < 6:
                     wait = 2
-                elif self.level is None:
-                    wait = 30
+                elif self.level is None or tries < 16:
+                    wait = 30  # some monitors fail to answer for a while
             if self.wake.wait(wait):
                 self.wake.clear()
                 tries = 0
             level = self.level
             tries = 0 if self.apply(level) else tries + 1
-            if self.quitting and level is None and (not tries or tries > 3):
+            if self.quitting and level is None and (not tries or tries > 6):
                 return
 
 
