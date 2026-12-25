@@ -1,0 +1,86 @@
+# Builds the Linux and Windows screensavers on every push. The finished zips
+# are at the bottom of each run's page, laid out like the ones in the releases.
+name: Build
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux
+    # Pinned rather than ubuntu-latest: programs built on a newer Ubuntu can
+    # need a newer glibc than Linux Mint 22 has.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ make zip libx11-dev libxrandr-dev libxext-dev libgl-dev libpng-dev
+
+      - name: Build
+        run: make -C source -j"$(nproc)"
+
+      - name: Package
+        run: |
+          dir=3d-screensavers-linux
+          mkdir "$dir"
+          for scene in FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream; do
+            cp "$scene" "$scene-Night" "$dir/"
+          done
+          cp -r Linux README.md LICENSE.md "$dir/"
+          zip -r 3d-screensavers-linux-x86-64.zip "$dir"
+
+      # Uploaded as is, because the action's own zip would drop the
+      # executable permissions.
+      - uses: actions/upload-artifact@v7
+        with:
+          path: 3d-screensavers-linux-x86-64.zip
+          archive: false
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    # Cross-compiled with MinGW-w64, so this runs on Linux too.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ make zip g++-mingw-w64-x86-64
+
+      - name: Build
+        run: make -C source -j"$(nproc)" windows
+
+      - name: Package
+        run: |
+          dir=3d-screensavers-windows
+          mkdir -p "$dir/Windows"
+          for scene in FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream; do
+            cp "Windows/$scene.scr" "$dir/Windows/"
+          done
+          cp Windows/*.cmd "$dir/Windows/"
+          cp README.md LICENSE.md "$dir/"
+          zip -r 3d-screensavers-windows-x86-64.zip "$dir"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: 3d-screensavers-windows-x86-64.zip
+          archive: false
+          if-no-files-found: error
