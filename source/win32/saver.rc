@@ -1,0 +1,51 @@
+// Resources for one screensaver. The build defines SAVER_NAME and SAVER_FILE
+// in a small wrapper that includes this file.
+#include <windows.h>
+#include "resource.h"
+
+// Screen Saver Settings lists the screensaver under string 1.
+STRINGTABLE
+BEGIN
+    1 SAVER_NAME
+END
+
+IDD_CONFIG DIALOGEX 0,0,236,138
+STYLE DS_SHELLFONT|DS_MODALFRAME|DS_CENTER|WS_POPUP|WS_CAPTION|WS_SYSMENU
+CAPTION "Screensaver settings"
+FONT 9,"Segoe UI"
+BEGIN
+    LTEXT "",IDC_TITLE,10,8,216,12
+    GROUPBOX "Lighting",-1,7,24,222,58
+    AUTORADIOBUTTON "&Follow the clock: night from 7 pm to 6 am",IDC_CLOCK,15,37,205,11,WS_GROUP|WS_TABSTOP
+    AUTORADIOBUTTON "Always &day",IDC_DAY,15,51,205,11
+    AUTORADIOBUTTON "Always &night",IDC_NIGHT,15,65,205,11
+    LTEXT "Frame &rate:",-1,10,93,50,10
+    COMBOBOX IDC_FPS,62,91,110,60,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP|WS_GROUP
+    DEFPUSHBUTTON "OK",IDOK,122,117,50,14
+    PUSHBUTTON "Cancel",IDCANCEL,179,117,50,14
+END
+
+1 RT_MANIFEST "saver.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", SAVER_NAME
+            VALUE "FileVersion", "1.0"
+            VALUE "OriginalFilename", SAVER_FILE
+            VALUE "ProductName", "Fish screensavers"
+            VALUE "ProductVersion", "1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

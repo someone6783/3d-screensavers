@@ -1,0 +1,18 @@
+# Build output; ready-made programs are in the releases.
+/source/build/
+/original/
+/Windows/*.scr
+/DeepSea
+/DeepSea-Night
+/FishTank
+/FishTank-Night
+/KelpForest
+/KelpForest-Night
+/KoiPond
+/KoiPond-Night
+/OpenOcean
+/OpenOcean-Night
+/Reef3D
+/Reef3D-Night
+/TroutStream
+/TroutStream-Night

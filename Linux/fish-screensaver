@@ -1,0 +1,499 @@
+#!/usr/bin/python3
+"""Fish screensavers for the Cinnamon desktop.
+
+Cinnamon's screensaver can't run animations, so this helper waits for it to
+start and draws a fish scene inside its window. Cinnamon still decides when
+the screensaver starts, and still locks the screen if locking is on: the fish
+close at the first key press or mouse movement, showing Cinnamon's unlock
+screen underneath. If the screen stays locked, the fish come back once the
+unlock screen has gone.
+
+  fish-screensaver daemon    run in the background (started at login)
+  fish-screensaver settings  choose the scenes, lighting, frame rate and brightness
+  fish-screensaver preview   show the chosen scene now; move the mouse to close
+"""
+import configparser
+import json
+import os
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+import gi
+gi.require_version('Gio', '2.0')
+from gi.repository import Gio, GLib  # noqa: E402
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+CONFIG = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),
+                      'fish-screensaver', 'screensaver.conf')
+# The brightness each monitor had before the fish dimmed it.
+SAVED = os.path.join(os.path.dirname(CONFIG), 'brightness-before.json')
+SCENES = [
+    ('FishTank', 'Fish Tank'),
+    ('KoiPond', 'Koi Pond'),
+    ('Reef3D', 'Reef 3D'),
+    ('OpenOcean', 'Open Ocean'),
+    ('KelpForest', 'Kelp Forest'),
+    ('DeepSea', 'Deep Sea'),
+    ('TroutStream', 'Trout Stream'),
+]
+LIGHTING = [('clock', 'Follow the clock (night from 7 pm to 6 am)'),
+            ('day', 'Always day'),
+            ('night', 'Always night')]
+RATES = ['20', '30', '60']
+# The title of the Cinnamon screensaver's full-screen window.
+STAGE = 'cinnamon-screensaver-window'
+DEFAULTS = {'enabled': 'true', 'scene': 'random', 'lighting': 'clock', 'fps': '30',
+            # What to show from 7 pm to 6 am when following the clock: 'same'
+            # keeps the scene in its night lighting; otherwise 'random' or a scene.
+            'night-scene': 'same',
+            # Monitor brightness while the fish show, in percent; empty leaves it.
+            'brightness': '',
+            # Seconds without input before the fish return over a locked screen.
+            # Cinnamon hides its unlock screen after 30 seconds.
+            'return-after': '30'}
+
+
+def load():
+    config = configparser.ConfigParser()
+    config.read_dict({'screensaver': DEFAULTS})
+    config.read(CONFIG)
+    return dict(config['screensaver'])
+
+
+def save(settings):
+    config = configparser.ConfigParser()
+    config['screensaver'] = settings
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG + '.new', 'w') as f:
+        config.write(f)
+    os.replace(CONFIG + '.new', CONFIG)
+
+
+def installed():
+    return [name for name, _ in SCENES if os.access(os.path.join(HERE, name), os.X_OK)]
+
+
+def is_night():
+    # The same hours as the scenes' own --clock.
+    hour = time.localtime().tm_hour
+    return hour < 6 or hour >= 19
+
+
+def changes_at_night(settings):
+    night = settings.get('night-scene')
+    return settings.get('lighting') == 'clock' and (night == 'random' or night in installed())
+
+
+def command(settings, extra):
+    names = installed()
+    if not names:
+        raise SystemExit('No fish scenes next to %s.' % HERE)
+    light = {'day': '--day', 'night': '--night'}.get(settings.get('lighting'), '--clock')
+    name = settings.get('scene')
+    if changes_at_night(settings):
+        # The helper swaps scenes at 6 am and 7 pm, so fix the lighting to match.
+        light = '--day'
+        if is_night():
+            name, light = settings.get('night-scene'), '--night'
+    if name not in names:
+        name = random.choice(names)
+    fps = settings.get('fps') if settings.get('fps') in RATES else '30'
+    return [os.path.join(HERE, name), '--fps', fps, light] + extra
+
+
+class Brightness:
+    """Sets the monitors' own brightness over DDC/CI, and puts it back.
+
+    Each monitor's earlier level is written to SAVED before it is changed, so it
+    can be restored even after a crash or a restart. Every change is read back.
+    ddcutil is slow, so the work happens on a thread of its own.
+    """
+
+    def __init__(self):
+        self.level = None  # the percentage wanted, or None for the earlier levels
+        self.quitting = False
+        self.wake = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def set(self, level):
+        self.level = level
+        self.wake.set()
+
+    def restore(self):
+        self.set(None)
+
+    def close(self):
+        """Restores the earlier levels before the program exits."""
+        self.quitting = True
+        self.restore()
+        self.thread.join(20)
+
+    @staticmethod
+    def ddcutil(*args):
+        try:
+            done = subprocess.run(['ddcutil', *args], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return done.stdout if done.returncode == 0 else None
+
+    def monitors(self):
+        """Each monitor's identity (maker, model, serial) and I2C bus."""
+        found, bus = {}, None
+        for line in (self.ddcutil('detect', '--brief') or '').splitlines():
+            key, _, value = line.strip().partition(':')
+            if key == 'I2C bus':
+                bus = value.strip().rpartition('-')[2]
+            elif key == 'Monitor' and bus:
+                found[value.strip()] = bus
+                bus = None
+            elif line.startswith('Invalid'):
+                bus = None
+        return found
+
+    def read(self, bus):
+        """(current, maximum) brightness, or None if the monitor doesn't answer."""
+        words = (self.ddcutil('getvcp', '10', '--brief', '--bus', bus) or '').split()
+        if len(words) == 5 and words[:3] == ['VCP', '10', 'C']:
+            return int(words[3]), int(words[4])
+        return None
+
+    def write(self, bus, value):
+        self.ddcutil('setvcp', '10', str(value), '--bus', bus)
+        now = self.read(bus)
+        return now is not None and now[0] == value
+
+    def apply(self, level):
+        """One pass over the monitors. True once all are as wanted."""
+        try:
+            with open(SAVED) as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            saved = {}
+        if level is None and not saved:
+            return True
+        monitors = self.monitors()
+        done = bool(monitors)
+        for name, bus in monitors.items():
+            if level != self.level:
+                return False  # no longer wanted
+            if level is None:
+                if name in saved:
+                    if self.write(bus, saved[name]):
+                        del saved[name]
+                        self.remember(saved)
+                    else:
+                        done = False
+                continue
+            now = self.read(bus)
+            if now is None:
+                done = False
+                continue
+            current, maximum = now
+            if name not in saved:
+                saved[name] = current
+                self.remember(saved)
+            target = round(maximum * level / 100)
+            if current != target and not self.write(bus, target):
+                done = False
+        # A monitor that is off or unplugged keeps its entry for later.
+        return done and (level is not None or not saved)
+
+    @staticmethod
+    def remember(saved):
+        if not saved:
+            if os.path.exists(SAVED):
+                os.remove(SAVED)
+            return
+        os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+        with open(SAVED + '.new', 'w') as f:
+            json.dump(saved, f)
+        os.replace(SAVED + '.new', SAVED)
+
+    def run(self):
+        tries = 0
+        while True:
+            # Retry quickly at first, as a waking monitor takes a few seconds,
+            # then keep trying now and then until the earlier level is back.
+            wait = None
+            if tries:
+                if tries < 6:
+                    wait = 2
+                elif self.level is None:
+                    wait = 30
+            if self.wake.wait(wait):
+                self.wake.clear()
+                tries = 0
+            level = self.level
+            tries = 0 if self.apply(level) else tries + 1
+            if self.quitting and level is None and (not tries or tries > 3):
+                return
+
+
+def wanted_brightness(settings):
+    try:
+        level = int(settings.get('brightness', ''))
+    except ValueError:
+        return None
+    return level if 0 <= level <= 100 and shutil.which('ddcutil') else None
+
+
+def launch(argv, level, brightness, ended):
+    """Starts a scene, dimming the monitors once it is on screen."""
+    process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE)
+    output = Gio.DataInputStream.new(process.get_stdout_pipe())
+
+    def line(stream, result, data):
+        try:
+            text, _ = stream.read_line_finish_utf8(result)
+        except GLib.Error:
+            return
+        if text is None:
+            return
+        if text == 'showing' and level is not None and process.get_identifier():
+            brightness.set(level)
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, line, None)
+
+    output.read_line_async(GLib.PRIORITY_DEFAULT, None, line, None)
+    process.wait_async(None, ended, None)
+    return process
+
+
+def daemon():
+    loop = GLib.MainLoop()
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    # night is the period the running scene was chosen for, or None if the
+    # scene stays the same day and night.
+    state = {'active': False, 'process': None, 'night': None, 'switching': False}
+
+    brightness = Brightness()
+    brightness.restore()  # in case an earlier run ended while dimmed
+
+    def restore_unless_running():
+        if not state['process']:
+            brightness.restore()
+        return GLib.SOURCE_REMOVE
+
+    def start():
+        settings = load()
+        if settings.get('enabled') != 'true' or state['process'] or not state['active']:
+            return
+        try:
+            after = max(0, min(3600, int(settings.get('return-after', '30'))))
+        except ValueError:
+            after = 30
+        # After an idle start the wait is already over. After a manual lock,
+        # or once the fish have closed, it lets the unlock screen be used.
+        argv = command(settings, ['--inside', STAGE, '--close-on-input', '--after', str(after)])
+        level = wanted_brightness(settings)
+        if level is None:
+            brightness.restore()
+        process = launch(argv, level, brightness, finished)
+        state['night'] = is_night() if changes_at_night(settings) else None
+        state['switching'] = False
+        state['process'] = process
+
+    def again():
+        start()
+        return GLib.SOURCE_REMOVE
+
+    def finished(process, result, data):
+        try:
+            process.wait_finish(result)
+        except GLib.Error:
+            pass
+        if state['process'] is process:
+            state['process'] = None
+            if state['switching'] and state['active']:
+                # Stay dimmed for the scene that follows.
+                GLib.timeout_add_seconds(5, restore_unless_running)
+            else:
+                brightness.restore()
+            # Input closed the fish. If the screen is still locked, wait for
+            # quiet again; otherwise Cinnamon will report it has stopped.
+            # A scene that failed isn't retried until the next screensaver.
+            if process.get_successful() or state['switching']:
+                GLib.timeout_add(500, again)
+
+    def stop():
+        if state['process']:
+            state['process'].send_signal(signal.SIGTERM)
+
+    def check_period():
+        if state['process'] and state['night'] is not None and state['night'] != is_night():
+            # finished() then starts the scene for the new period.
+            state['switching'] = True
+            stop()
+        return GLib.SOURCE_CONTINUE
+
+    GLib.timeout_add_seconds(30, check_period)
+
+    def changed(connection, sender, path, interface, name, parameters):
+        state['active'] = bool(parameters.unpack()[0])
+        if state['active']:
+            start()
+        else:
+            stop()
+            brightness.restore()
+
+    # Cinnamon's screensaver starts on demand and exits when idle, so listen
+    # for the signal from whichever process is running it.
+    bus.signal_subscribe(None, 'org.cinnamon.ScreenSaver', 'ActiveChanged', '/org/cinnamon/ScreenSaver',
+                         None, Gio.DBusSignalFlags.NONE, changed)
+
+    def quit_daemon():
+        stop()
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        GLib.unix_signal_add(GLib.PRIORITY_HIGH, s, quit_daemon)
+    loop.run()
+    brightness.close()
+
+
+def preview():
+    settings = load()
+    loop = GLib.MainLoop()
+    brightness = Brightness()
+    process = launch(command(settings, []), wanted_brightness(settings), brightness,
+                     lambda *_: loop.quit())
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        GLib.unix_signal_add(GLib.PRIORITY_HIGH, s, lambda: process.send_signal(signal.SIGTERM))
+    loop.run()
+    brightness.close()
+
+
+def settings_window():
+    gi.require_version('Gtk', '3.0')
+    from gi.repository import Gtk
+
+    settings = load()
+    window = Gtk.Window(title='Fish Screensaver')
+    window.set_border_width(18)
+    window.set_resizable(False)
+    window.set_position(Gtk.WindowPosition.CENTER)
+    window.connect('destroy', Gtk.main_quit)
+
+    grid = Gtk.Grid(row_spacing=12, column_spacing=12)
+    window.add(grid)
+
+    intro = Gtk.Label(xalign=0, wrap=True, max_width_chars=52)
+    intro.set_text('The fish appear when the Cinnamon screensaver starts. '
+                   'Choose when that happens, and whether the screen locks, '
+                   'in the Screensaver settings.')
+    grid.attach(intro, 0, 0, 2, 1)
+
+    def row(y, label, widget):
+        text = Gtk.Label(label=label, xalign=0)
+        grid.attach(text, 0, y, 1, 1)
+        grid.attach(widget, 1, y, 1, 1)
+
+    enabled = Gtk.Switch(halign=Gtk.Align.START, active=settings['enabled'] == 'true')
+    row(1, 'Show the fish', enabled)
+
+    scene = Gtk.ComboBoxText(hexpand=True)
+    scene.append('random', 'A different scene each time')
+    for name, title in SCENES:
+        if name in installed():
+            scene.append(name, title)
+    if not scene.set_active_id(settings['scene']):
+        scene.set_active_id('random')
+    row(2, 'Scene', scene)
+
+    night = Gtk.ComboBoxText()
+    night.append('same', 'Same scene, with night lighting')
+    night.append('random', 'A different scene each time')
+    for name, title in SCENES:
+        if name in installed():
+            night.append(name, 'Change to ' + title)
+    if not night.set_active_id(settings['night-scene']):
+        night.set_active_id('same')
+
+    lighting = Gtk.ComboBoxText()
+    for key, title in LIGHTING:
+        lighting.append(key, title)
+    if not lighting.set_active_id(settings['lighting']):
+        lighting.set_active_id('clock')
+    row(3, 'Lighting', lighting)
+    row(4, 'At night', night)
+    night.set_tooltip_text('From 7 pm to 6 am, when the lighting follows the clock')
+    night.set_sensitive(lighting.get_active_id() == 'clock')
+
+    fps = Gtk.ComboBoxText()
+    for rate in RATES:
+        fps.append(rate, '%s frames per second' % rate)
+    if not fps.set_active_id(settings['fps']):
+        fps.set_active_id('30')
+    row(5, 'Frame rate', fps)
+
+    level = wanted_brightness(settings)
+    dim = Gtk.CheckButton(label='Set to', active=level is not None)
+    percent = Gtk.SpinButton.new_with_range(0, 100, 5)
+    percent.set_value(40 if level is None else level)
+    percent.set_sensitive(dim.get_active())
+    box = Gtk.Box(spacing=6)
+    for widget in (dim, percent, Gtk.Label(label='%')):
+        box.pack_start(widget, False, False, 0)
+    box.set_tooltip_text('Monitor brightness while the fish show. '
+                         'The earlier brightness comes back when they close.')
+    box.set_sensitive(shutil.which('ddcutil') is not None)
+    row(6, 'Brightness', box)
+    brightness = Brightness()
+
+    def store(*_):
+        settings['enabled'] = 'true' if enabled.get_active() else 'false'
+        settings['scene'] = scene.get_active_id()
+        settings['lighting'] = lighting.get_active_id()
+        settings['night-scene'] = night.get_active_id()
+        night.set_sensitive(settings['lighting'] == 'clock')
+        settings['fps'] = fps.get_active_id()
+        percent.set_sensitive(dim.get_active())
+        settings['brightness'] = str(percent.get_value_as_int()) if dim.get_active() else ''
+        save(settings)
+
+    dim.connect('toggled', store)
+    percent.connect('value-changed', store)
+    enabled.connect('notify::active', store)
+    for combo in (scene, night, lighting, fps):
+        combo.connect('changed', store)
+
+    buttons = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)
+    grid.attach(buttons, 0, 7, 2, 1)
+    cinnamon = Gtk.Button(label='Screensaver settings…')
+    cinnamon.connect('clicked', lambda _: GLib.spawn_async(['cinnamon-settings', 'screensaver'],
+                                                           flags=GLib.SpawnFlags.SEARCH_PATH))
+    test = Gtk.Button(label='Preview')
+    test.set_tooltip_text('Move the mouse or press a key to close the preview')
+    test.connect('clicked', lambda _: launch(command(settings, []), wanted_brightness(settings),
+                                             brightness, lambda *_: brightness.restore()))
+    close = Gtk.Button(label='Close')
+    close.connect('clicked', lambda _: window.destroy())
+    for b in (cinnamon, test, close):
+        buttons.pack_start(b, False, False, 0)
+
+    window.show_all()
+    Gtk.main()
+    brightness.close()
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) > 1 else 'settings'
+    if action == 'daemon':
+        daemon()
+    elif action == 'settings':
+        settings_window()
+    elif action == 'preview':
+        preview()
+    else:
+        print(__doc__.strip())
+        return 0 if action in ('-h', '--help', 'help') else 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

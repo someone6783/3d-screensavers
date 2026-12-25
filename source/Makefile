@@ -1,0 +1,120 @@
+CXX ?= g++
+FLAGS = -std=c++17 -O3 -Wall -Wextra -Wpedantic
+LIBS = -lX11 -lXrandr -lXext -lGL -lpng
+COMMON = main.cpp gl.hpp species.hpp assets.S art/fish.png art/reef.png build/light.bin
+FLAT = aquarium.hpp models.hpp shaders.hpp
+DEPTH = $(wildcard 3d/*.hpp)
+
+all: ../Reef3D ../Reef3D-Night tank pond scenes
+
+../Reef3D: $(COMMON) $(DEPTH)
+	$(CXX) $(FLAGS) -DREEF_3D -s main.cpp assets.S -o $@ $(LIBS)
+
+../Reef3D-Night: $(COMMON) $(DEPTH)
+	$(CXX) $(FLAGS) -DREEF_3D -DREEF_NIGHT -s main.cpp assets.S -o $@ $(LIBS)
+
+../original/Reef: $(COMMON) $(FLAT)
+	mkdir -p ../original
+	$(CXX) $(FLAGS) -s main.cpp assets.S -o $@ $(LIBS)
+
+build/light.bin: light.cpp
+	mkdir -p build
+	$(CXX) $(FLAGS) $< -o build/light
+	build/light $@
+
+build/test3d: $(COMMON) $(DEPTH)
+	$(CXX) $(FLAGS) -DREEF_TEST -DREEF_3D main.cpp assets.S -o $@ $(LIBS)
+
+build/test: $(COMMON) $(FLAT)
+	$(CXX) $(FLAGS) -DREEF_TEST main.cpp assets.S -o $@ $(LIBS)
+
+clean:
+	rm -f build/light build/light.bin build/test build/test3d build/testtank build/testpond \
+	      build/testocean build/testkelp build/testabyss build/teststream \
+	      build/win/*.rc build/win/*.res.o
+.PHONY: all clean tank pond
+
+TANK = $(filter-out art/reef.png art/fish.png,$(COMMON)) $(DEPTH) $(wildcard tank/*.hpp) art/planted.png art/freshwater.png
+TANK_FLAGS = $(FLAGS) -DREEF_3D -DFISH_TANK
+
+tank: ../FishTank ../FishTank-Night
+
+../FishTank: $(TANK)
+	$(CXX) $(TANK_FLAGS) -s main.cpp assets.S -o $@ $(LIBS)
+
+../FishTank-Night: $(TANK)
+	$(CXX) $(TANK_FLAGS) -DREEF_NIGHT -s main.cpp assets.S -o $@ $(LIBS)
+
+build/testtank: $(TANK)
+	$(CXX) $(TANK_FLAGS) -DREEF_TEST main.cpp assets.S -o $@ $(LIBS)
+
+POND = main.cpp gl.hpp 3d/mesh.hpp $(wildcard pond/*.hpp) pond/assets.S art/koi.png art/pond.png art/lilies.png build/light.bin
+POND_FLAGS = $(FLAGS) -DREEF_3D -DKOI_POND
+
+pond: ../KoiPond ../KoiPond-Night
+
+../KoiPond: $(POND)
+	$(CXX) $(POND_FLAGS) -s main.cpp pond/assets.S -o $@ $(LIBS)
+
+../KoiPond-Night: $(POND)
+	$(CXX) $(POND_FLAGS) -DREEF_NIGHT -s main.cpp pond/assets.S -o $@ $(LIBS)
+
+build/testpond: $(POND)
+	$(CXX) $(POND_FLAGS) -DREEF_TEST main.cpp pond/assets.S -o $@ $(LIBS)
+
+# Procedural scenes. Each is a single header in scenes/ and needs no artwork.
+SCENE_COMMON = main.cpp gl.hpp 3d/mesh.hpp scenes/engine.hpp scenes/fishkit.hpp scenes/water.hpp scenes/assets.S build/light.bin
+SCENE_FLAGS = $(FLAGS) -DREEF_3D
+SCENE_TARGETS =
+
+define scene
+SCENE_TARGETS += ../$(1) ../$(1)-Night
+../$(1): $$(SCENE_COMMON) scenes/$(2).hpp
+	$$(CXX) $$(SCENE_FLAGS) -DSCENE_FILE='"scenes/$(2).hpp"' -DSCENE_NAME='"$(3)"' -s main.cpp scenes/assets.S -o $$@ $$(LIBS)
+../$(1)-Night: $$(SCENE_COMMON) scenes/$(2).hpp
+	$$(CXX) $$(SCENE_FLAGS) -DREEF_NIGHT -DSCENE_FILE='"scenes/$(2).hpp"' -DSCENE_NAME='"$(3)"' -s main.cpp scenes/assets.S -o $$@ $$(LIBS)
+build/test$(2): $$(SCENE_COMMON) scenes/$(2).hpp
+	$$(CXX) $$(SCENE_FLAGS) -DREEF_TEST -DSCENE_FILE='"scenes/$(2).hpp"' -DSCENE_NAME='"$(3)"' main.cpp scenes/assets.S -o $$@ $$(LIBS)
+endef
+
+$(eval $(call scene,OpenOcean,ocean,Open Ocean))
+$(eval $(call scene,KelpForest,kelp,Kelp Forest))
+$(eval $(call scene,DeepSea,abyss,Deep Sea))
+$(eval $(call scene,TroutStream,stream,Trout Stream))
+
+scenes: $(SCENE_TARGETS)
+.PHONY: scenes
+
+# Windows screensavers (.scr) for the seven fish scenes, cross-compiled with
+# MinGW-w64 (sudo apt install g++-mingw-w64-x86-64). The Windows front end is
+# win32/saver.cpp; the scenes are shared with Linux.
+WIN_CXX = x86_64-w64-mingw32-g++
+WIN_RES = x86_64-w64-mingw32-windres
+WIN_FLAGS = -std=c++17 -O3 -Wall -Wextra -Wno-unused-function -I. -mwindows -static -s -Wl,--stack,16777216
+WIN_LIBS = -lopengl32 -lgdi32 -lole32 -lwindowscodecs -luuid -lwinmm -ladvapi32
+WIN_COMMON = win32/saver.cpp win32/glload.hpp win32/resource.h gl.hpp 3d/mesh.hpp build/light.bin
+WIN_PROCEDURAL = scenes/engine.hpp scenes/fishkit.hpp scenes/water.hpp
+WIN_TARGETS =
+
+# $(1) file name, $(2) name shown in Windows, $(3) defines, $(4) assets, $(5) other sources
+define winsaver
+WIN_TARGETS += ../Windows/$(1).scr
+build/win/$(1).res.o: win32/saver.rc win32/resource.h win32/saver.manifest
+	mkdir -p build/win
+	printf '#define SAVER_NAME "%s"\n#define SAVER_FILE "%s.scr"\n#include "saver.rc"\n' '$(2)' '$(1)' > build/win/$(1).rc
+	$$(WIN_RES) -I win32 build/win/$(1).rc -O coff -o $$@
+../Windows/$(1).scr: $$(WIN_COMMON) build/win/$(1).res.o $(4) $(5)
+	mkdir -p ../Windows
+	$$(WIN_CXX) $$(WIN_FLAGS) -DREEF_3D $(3) -DSAVER_NAME='"$(2)"' win32/saver.cpp $(4) build/win/$(1).res.o -o $$@ $$(WIN_LIBS)
+endef
+
+$(eval $(call winsaver,FishTank,Fish Tank,-DFISH_TANK,assets.S,$(DEPTH) $(wildcard tank/*.hpp) species.hpp art/planted.png art/freshwater.png))
+$(eval $(call winsaver,KoiPond,Koi Pond,-DKOI_POND,pond/assets.S,$(wildcard pond/*.hpp) art/koi.png art/pond.png art/lilies.png))
+$(eval $(call winsaver,Reef3D,Reef 3D,,assets.S,$(DEPTH) species.hpp art/reef.png art/fish.png))
+$(eval $(call winsaver,OpenOcean,Open Ocean,-DSCENE_FILE='"scenes/ocean.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/ocean.hpp))
+$(eval $(call winsaver,KelpForest,Kelp Forest,-DSCENE_FILE='"scenes/kelp.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/kelp.hpp))
+$(eval $(call winsaver,DeepSea,Deep Sea,-DSCENE_FILE='"scenes/abyss.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/abyss.hpp))
+$(eval $(call winsaver,TroutStream,Trout Stream,-DSCENE_FILE='"scenes/stream.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/stream.hpp))
+
+windows: $(WIN_TARGETS)
+.PHONY: windows
