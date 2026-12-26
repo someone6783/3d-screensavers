@@ -15,6 +15,7 @@ struct Fin {
 };
 struct Paired {
     float s=0,y=0,length=0,base=.04f,splay=.5f,droop=.25f;
+    float point=0; // 1 for a swept, pointed fin like a shark's
     bool on() const {return length>0;}
 };
 struct Caudal {
@@ -194,7 +195,7 @@ struct FishBuilder: Mesh<FishVertex> {
                     float h=std::clamp((y-c)/hh,-.95f,.95f);
                     base={x(f.s)-f.base*.35f*t,y,side*(q.width*sqrtf(1-h*h)*(1-sp->keel*h*h)-.003f)};
                 }
-                float len=f.length*(ventral?(1-.45f*t*t):(.62f+.38f*sinf(pi*(.25f+.6f*(1-t)))));
+                float len=f.length*lerpf(ventral?(1-.45f*t*t):(.62f+.38f*sinf(pi*(.25f+.6f*(1-t)))),1-.86f*powf(t,.55f),f.point);
                 V dir=unit({-1.f,ventral?-f.droop:-f.droop*(.4f+t),side*f.splay});
                 for(int j=0;j<=cols;++j) {
                     if(side>0) cell(i,j,rows,cols);

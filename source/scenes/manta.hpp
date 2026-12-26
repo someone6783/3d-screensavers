@@ -3,7 +3,10 @@
 // another in trains, hang over it while cleaner wrasse go to work, and now and
 // then roll over backwards to feed. Fusiliers stream round the reef and
 // anthias dive for cover as each great shape passes overhead.
-#include "coral.hpp"
+#include "bommie.hpp"
+#ifdef REEF_TEST
+#include "check.hpp"
+#endif
 
 namespace manta {
 
@@ -97,7 +100,7 @@ void main() {
     // Above: charcoal, with a pale hooked patch on either shoulder.
     vec3 back=vec3(.022,.026,.034)*(.7+.7*m.r);
     vec2 s=vec2(l.x-.175+.35*(a-.24)*(a-.24)*4.,a-.25);
-    float patch1=smoothstep(.13,.045,length(s*vec2(1.55,.72))+(f.r-.5)*.05);
+    float patch1=smoothstep(.135,.035,length(s*vec2(1.55,.72))+(m.b-.5)*.03);
     float hook=smoothstep(.05,.015,abs(l.x-.27+(a-.18)*.9))*smoothstep(.10,.14,a)*smoothstep(.40,.28,a);
     back=mix(back,vec3(.52,.55,.56)*(.8+.3*m.g),max(patch1*.85,hook*.6)*step(.0,l.x+.2));
     back=mix(back,vec3(.30,.32,.33),smoothstep(.90,1.,a)*.7);
@@ -114,7 +117,17 @@ void main() {
     slit*=smoothstep(.045,.06,a)*smoothstep(.155,.135,a);
     belly=mix(belly,vec3(.06,.05,.05),slit*.9);
     vec3 albedo=mix(back,belly,under);
-    if(part==0 && l.x>.365 && a<.125) albedo=mix(albedo,vec3(.008,.010,.014),smoothstep(.365,.385,l.x)); // the mouth
+    float shut=1.;
+    if(part==0 && a<.14 && te<.055) {
+        // Lips, and inside them the pale bars of the gills before it goes dark.
+        float in1=1.-te/.030, mouth=1.-smoothstep(.115,.138,a);
+        vec3 lip=mix(vec3(.10,.11,.12),vec3(.66,.67,.66),under);
+        albedo=mix(albedo,lip,mouth*smoothstep(.052,.036,te));
+        float bar=smoothstep(.02,.48,abs(fract(a*46.+.25)-.5));
+        vec3 throat=mix(vec3(.13,.105,.105),vec3(.30,.255,.25),bar);
+        albedo=mix(albedo,throat,mouth*smoothstep(.0,.12,in1));
+        shut=mix(1.,exp(-3.4*max(in1,0.)),mouth);
+    }
     if(part==1) albedo=mix(vec3(.03,.034,.04),vec3(.55),under*.6);
     else if(part==2) {albedo=vec3(.012); rough=.1;}
     else if(part==3) albedo=vec3(.02,.023,.03);
@@ -129,7 +142,7 @@ void main() {
     float D=min(a2/(PI*pow(nh*nh*(a2-1.)+1.,2.)),40.), fr=.045+.955*pow(1.-max(dot(n,v),0.),5.);
     col+=sun*D*fr*max(ndl,0.)*.3+envRadiance(reflect(-v,n),vWorld)*fr*.5;
     col+=extraLight(vWorld,n)*albedo;
-    pixel=vec4(fog(col,vWorld),1.);
+    pixel=vec4(fog(col*shut,vWorld),1.);
 }
 #endif
 )glsl";
@@ -146,29 +159,37 @@ struct RayBuilder: Mesh<FishVertex> {
     void add(V p,V n,float part,float under,float along,float across) {
         vertices.push_back({p,unit(n),part,under,along,across,{0,0,0}});
     }
+    static constexpr float LIP=.030f; // where along the chord the lips are
     static V surface(float w,float c,float side) {
         static const std::vector<std::array<float,2>> front={{0,.405f},{.13f,.400f},{.20f,.345f},{.32f,.285f},{.5f,.175f},{.7f,.03f},{.87f,-.13f},{1,-.31f}},
             rear={{0,-.42f},{.12f,-.405f},{.28f,-.335f},{.5f,-.235f},{.72f,-.195f},{.88f,-.225f},{1,-.325f}};
         float a=fabsf(w), x0=spline(front,a), x1=spline(rear,a);
         float thick=.098f*expf(-a*a/(.19f*.19f))+.040f*powf(std::max(0.f,1-a),.8f);
         float foil=(.2969f*sqrtf(c)-.126f*c-.3516f*c*c+.2843f*c*c*c-.1015f*c*c*c*c)/.1f*2;
-        // The mouth keeps the head broad at the front.
-        float blunt=sat(1-a/.16f)*sat(1-c/.12f)*.5f;
-        return {lerpf(x0,x1,c),side*thick*(foil+blunt*sqrtf(sat(c*30)))*(side<0?.72f:1.f),w};
+        // The mouth keeps the head broad at the front. Ahead of the lips the
+        // skin turns in again and lines a throat that narrows to nothing.
+        const float wide=1-ease((a-.065f)/.080f), in=sat(1-c/LIP), lip=ease((c-LIP*.7f)/(LIP*.9f))*(1-ease((c-LIP*1.6f)/(LIP*2.f)));
+        float blunt=sat(1-c/.12f)*.31f*sqrtf(sat(1-powf(a/.150f,2.6f)));
+        float x=lerpf(x0,x1,c)-wide*.19f*powf(in,.8f)+wide*.012f*lip;
+        float gape=in>0?lerpf(sqrtf(sat(c*30)),powf(1-in,.6f),wide):1.f;
+        return {x,side*thick*(foil*(in>0?1-wide*in:1.f)+blunt*gape+wide*.05f*lip)*(side<0?.80f:1.f),w};
     }
     void build() {
-        const int span=64, chord=16;
+        const int span=72, chord=22;
         for(float side:{1.f,-1.f}) for(int i=0;i<=span;++i) for(int j=0;j<=chord;++j) {
-            float w=2.f*i/span-1; w=std::copysign(powf(fabsf(w),1.15f),w);
-            float c=j/float(chord); c=c*c*(3-2*c)*.35f+c*c*.65f;
+            float w=2.f*i/span-1, o=fabsf(w); // closest at the mouth
+            w=std::copysign(o<.44f?o*(.17f/.44f):.17f+(o-.44f)*(.83f/.56f),w);
+            float c;
+            if(j<=8) c=LIP*1.5f*j/8; // the throat and the lips
+            else {c=(j-8)/float(chord-8); c=LIP*1.5f+(1-LIP*1.5f)*(c*c*(3-2*c)*.35f+c*c*.65f);}
             if(i<span && j<chord) {
                 unsigned k=vertices.size(), st=chord+1;
                 if(side>0) indices.insert(indices.end(),{k,k+st,k+1,k+1,k+st,k+st+1});
                 else indices.insert(indices.end(),{k,k+1,k+st,k+1,k+st+1,k+st});
             }
-            const float e=.004f;
-            float cc=std::clamp(c,e,1-e), ww=std::clamp(w,-.985f,.985f);
-            V n=cross(surface(ww+e,cc,side)-surface(ww-e,cc,side),surface(ww,cc+e,side)-surface(ww,cc-e,side));
+            const float e=.004f, h=.0012f;
+            float cc=std::clamp(c,h,1-h), ww=std::clamp(w,-.985f,.985f);
+            V n=cross(surface(ww+e,cc,side)-surface(ww-e,cc,side),surface(ww,cc+h,side)-surface(ww,cc-h,side));
             if(n.y*side<0) n=neg(n);
             add(surface(w,c,side),n,0,side<0,c,w);
         }
@@ -241,6 +262,30 @@ struct RayKit {
     }
 };
 
+// The room that a large animal takes up: balls along its body or its wings.
+struct Span {
+    static constexpr int n=7;
+    V p[n]; float r[n];
+    // The way out from another that will have moved by then, longer the nearer
+    // they are: 1 when they touch. Flat animals get clear soonest up and down.
+    V from(const Span& o,float room,V then={}) const {
+        const V d=p[n/2]-o.p[n/2]-then; const float far=length(p[0]-p[n-1])+length(o.p[0]-o.p[n-1])+room;
+        if(dot(d,d)>far*far) return {};
+        V way{}; float most=0;
+        for(int i=0;i<n;++i) for(int j=0;j<n;++j) {
+            const V a=p[i]-o.p[j]-then; const float l=length(a), k=(room+r[i]+o.r[j]-l)/room;
+            if(k<=0) continue;
+            most=std::max(most,k); way=way+(l>.05f?a*(1/l):V{0,1,0})*(k*k);
+        }
+        return most>0?unit(unit(way)+V{0,d.y<0?-.8f:.8f,0})*std::min(most,1.5f):V{};
+    }
+};
+inline Span along(const Swimmer& s) {
+    Span b;
+    for(int i=0;i<Span::n;++i) {b.p[i]=s.p+s.fwd*(s.size*(.42f-.135f*i)); b.r[i]=.07f*s.size;}
+    return b;
+}
+
 struct Manta {
     Explorer e;
     float half=1.8f;                 // half the span
@@ -250,6 +295,28 @@ struct Manta {
     double feed=30;                  // when it may next loop
     int leader=-1;                   // whom it follows, if anyone
     double choose=20;
+    Headway watch;
+    V nudge{};                       // drifting clear of something
+    static constexpr float across[Span::n]={-.97f,-.64f,-.32f,0,.32f,.64f,.97f}, chord[4]={.30f,.27f,.14f,.05f};
+    // The wings as rayVS bends them, or as they will be further round a loop.
+    Span wings(float ahead=0) const {
+        Swimmer s=e.s;
+        const V right=cross(s.fwd,s.up);
+        if(roll>0 && ahead>0) {
+            const V mid=s.p+s.up*radius; const float a=length(s.v)/radius*ahead;
+            s.fwd=rotate(s.fwd,right,a); s.up=rotate(s.up,right,a); s.p=mid-s.up*radius;
+        }
+        Span b;
+        for(int i=0;i<Span::n;++i) {
+            const int k=abs(i-Span::n/2);
+            const float z=across[i], a=fabsf(z), x=k==3?-.27f:-.03f*k, o=powf(a,1.55f), ph=phase-1.35f*a+1.25f*x;
+            const float lift=.60f*flap*o*sinf(ph)+.10f*a*a-.045f*flap*sinf(phase)+s.turn*z*a*.16f;
+            const float draw=1-.20f*lift*lift/std::max(a*a,.04f)*a;
+            b.p[i]=s.p+(s.fwd*(x-.10f*o*fabsf(flap*cosf(ph)))+s.up*lift+right*(z*draw))*half;
+            b.r[i]=chord[k]*half;
+        }
+        return b;
+    }
     RayInstance instance(float ahead) const {
         const Swimmer& s=e.s;
         V p=s.p+s.v*ahead, f=s.fwd, u=s.up;
@@ -412,8 +479,8 @@ inline std::vector<Spec> species() {
         s.dorsal2={.63f,.70f,.010f,.060f,.010f,.6f,.5f,.4f,.8f};
         s.anal={.64f,.71f,.010f,.055f,.010f,.6f,.6f,.5f,.8f};
         s.caudal={.26f,.21f,.62f,.9f,.28f};
-        s.pectoral={.25f,-.030f,.165f,.075f,1.5f,.35f};
-        s.pelvic={.52f,0,.06f,.04f,.6f,.5f};
+        s.pectoral={.25f,-.030f,.185f,.085f,1.5f,.35f,1.f};
+        s.pelvic={.52f,0,.065f,.045f,.6f,.5f,.8f};
         s.eyeS=.065f; s.eyeY=.012f; s.eyeR=.011f; s.iris={.6f,.62f,.5f}; s.pupil=.35f;
         s.waves=.9f; s.stiffness=2.f; s.pivot=.40f; s.amplitude=1.05f; s.rings=44; s.sides=24;
     }
@@ -426,62 +493,58 @@ inline float ground(float x,float z) {
     return h+1.8f*ease((z-20)/18)-.5f*ease((-1.5f-z)/4);
 }
 
-struct Reef: Garden {
-    using Garden::Garden;
-    V current=unit(V{1,0,.25f});
-    // Heads of rock piled on one another, widest at the foot.
-    void bommie(V at,float r,float h,int rocks,bool feature) {
-        at.y=ground(at.x,at.z);
-        // A core, so there are no gaps to see through.
-        for(int k=0;k<3;++k) rock(at+V{0,h*(.1f+.27f*k),0},{r*(.62f-.14f*k),h*.24f,r*(.62f-.14f*k)});
-        for(int k=0;k<rocks;++k) {
-            float t=(k+.5f)/rocks, y=h*t*.86f, a=k*2.39996f+at.x, wide=r*(1-.62f*t);
-            float s=r*rnd(.26f,.44f)*(1-.25f*t);
-            V c=at+V{cosf(a)*wide*.72f,y,sinf(a)*wide*.72f};
-            rock(c,{s*rnd(.95f,1.2f),s*rnd(.75f,1.f),s*rnd(.9f,1.1f)});
-        }
-        if(!feature) return;
-        world.features.push_back({at+V{0,h*.45f,0},r*.95f,h*.35f});
-        world.features.push_back({at+V{0,h*1.02f,0},r*.45f,h*.25f});
-    }
-    // Growth, placed by feeling for the surface from outside.
-    void grow(V at,float r,float h,int n,float size) {
-        at.y=ground(at.x,at.z);
-        for(int k=0;k<n;++k) {
-            float a=rnd(0,tau), t=powf(rnd(),.8f);
-            if(rnd()<.6f) a=-pi*.5f+rnd(-1.4f,1.4f); // more on the side in view
-            V d=unit(V{cosf(a),rnd(-.05f,.9f),sinf(a)}), from=at+V{0,h*t*.8f,0}+d*(r*2.2f);
-            float far=world.clear(from,neg(d),.02f,r*2.2f);
-            if(far>r*2.1f) continue;
-            V p=from-d*far, up; world.at(p,&up);
-            if(p.y<ground(p.x,p.z)+.1f) continue;
-            V side=unit(cross({0,1,0},current)+V{rnd(-.35f,.35f),0,rnd(-.35f,.35f)});
-            float s=size*rnd(.55f,1.15f), c=rnd();
-            p=p-up*.05f;
-            if(up.y>.55f) {
-                if(c<.30f) staghorn(p,s*.62f); else if(c<.50f) table(p,s*.85f,s*.42f); else if(c<.74f) lump(p,s*.42f,up);
-                else if(c<.88f) sponge(p,s*.7f); else fan(p,s,side);
-            } else {
-                if(c<.40f) fan(p,s*1.15f,side); else if(c<.62f) lump(p,s*.36f,up); else if(c<.84f) sponge(p,s*.75f); else whips(p,s);
-            }
-        }
-    }
+struct Reef: Bommie {
+    std::vector<Head> heads;
+    explicit Reef(World& w):Bommie(w,2026,ground) {}
     void garden() {
-        const struct {V at; float r,h; int rocks,corals; bool feature;} heads[]={
-            {{1.4f,0,7.6f},2.6f,3.9f,26,120,true}, {{-6.2f,0,11.f},2.3f,2.5f,17,46,true}, {{8.2f,0,11.5f},2.5f,3.f,18,46,true},
-            {{-3.4f,0,2.4f},1.2f,1.1f,8,26,false}, {{4.7f,0,1.6f},1.1f,.9f,8,24,false}, {{-12.f,0,19.f},3.2f,3.8f,16,18,true},
-            {{14.5f,0,21.f},3.6f,4.4f,16,16,true}, {{1.f,0,24.f},3.f,2.8f,10,10,false}, {{-11.f,0,5.f},1.8f,1.7f,9,18,false}, {{11.8f,0,4.6f},1.7f,1.5f,9,16,false},
+        const struct {V at; float r,h; int ledges; float cell,amount,scale,taper; bool feature;} plan[]={
+            {{1.4f,0,7.6f},2.6f,3.9f,26,.08f,1.f,1.f,.48f,true}, {{-6.2f,0,11.f},2.5f,2.5f,18,.115f,.55f,1.1f,.30f,true}, {{8.2f,0,11.5f},2.5f,3.f,18,.12f,.55f,1.1f,.62f,true},
+            {{-3.4f,0,2.4f},1.2f,1.05f,9,.055f,.30f,.62f,.5f,false}, {{4.7f,0,1.6f},1.1f,.85f,8,.05f,.28f,.58f,.35f,false}, {{-12.f,0,19.f},3.2f,3.8f,16,.25f,.26f,1.6f,.55f,true},
+            {{14.5f,0,21.f},3.6f,4.4f,16,.27f,.26f,1.6f,.5f,true}, {{1.f,0,24.f},3.f,2.8f,12,.27f,.18f,1.6f,.4f,false}, {{-11.f,0,5.f},1.8f,1.7f,11,.10f,.34f,.9f,.5f,false}, {{11.8f,0,4.6f},1.7f,1.5f,11,.10f,.32f,.9f,.45f,false},
         };
-        for(auto& b:heads) bommie(b.at,b.r,b.h,b.rocks,b.feature);
-        for(auto& b:heads) grow(b.at,b.r,b.h,b.corals,b.at.z>18?1.2f:b.r>2?1.02f:.74f);
-        for(int k=0;k<70;++k) {
-            float x=rnd(-14,14), z=rnd(-.8f,16);
-            V p={x,ground(x,z),z};
-            if(world.at(p+V{0,.35f,0})<.25f) continue;
-            float s=rnd(.25f,.6f);
-            if(rnd()<.45f) rock(p+V{0,s*.1f,0},{s,s*.6f,s*.85f});
-            else settle(p,s*1.2f,unit(cross({0,1,0},current)));
+        const std::vector<Crop> crops={
+            {Table,8,.50f,1.02f,.10f,1,.42f,1.05f}, {Barrel,1.4f,.50f,.80f,.45f,1,.0f,.5f}, {Mound,10,.24f,.58f,.10f,1,.05f,1}, {Staghorn,8,.36f,.62f,.45f,1,.25f,1.1f},
+            {Leaves,8,.30f,.56f,-.25f,.62f,.10f,.9f}, {Leather,8,.17f,.36f,.55f,1,.10f,1}, {Fan,11,.60f,1.10f,-.6f,.75f,.15f,1.05f}, {Clump,24,.10f,.23f,.05f,1,.10f,1.05f},
+            {Tubes,8,.28f,.58f,-.2f,.85f,.10f,.95f}, {Whips,4,.45f,.85f,-.3f,.9f,.10f,.9f}, {Feather,13,.13f,.22f,.05f,1,.15f,1.05f}, {Crust,58,.10f,.30f,-.7f,1,.02f,1},
+        };
+        eye={0,-8.6f,-3.2f}; drift={3.45f,.55f,.95f}; // see Scene::place
+        eyes={{-3.4f,-9.1f,-3.4f},{0,-8.1f,-3.4f},{3.4f,-8.4f,-3.4f}};
+        for(auto& q:plan) {
+            fine=std::clamp(length(q.at+V{0,-8,0}-eye)/9.5f,.75f,2.6f);
+            heads.push_back(pile(q.at,q.r,q.h,q.ledges,q.taper));
+            const Head& f=heads.back();
+            skin(f,q.cell);
+            world.shape(f.lo,f.hi,[&](V p){return f.mass(p)-.05f;});
+            grow(f,q.at,q.r,q.h,crops,q.amount,q.scale);
+            finish(length(q.at-V{0,0,-3.2f})-q.r);
+            if(!q.feature) continue;
+            const V at={q.at.x,ground(q.at.x,q.at.z),q.at.z};
+            world.features.push_back({at+V{0,q.h*.45f,0},q.r*.95f,q.h*.35f});
+            world.features.push_back({at+V{0,q.h*1.02f,0},q.r*.45f,q.h*.25f});
         }
+        // Low outcrops between the heads, and rubble that has rolled off them.
+        for(int k=0,tries=0;k<15 && tries<300;++tries) {
+            float x=rnd(-13,13), z=rnd(-.6f,15), r=rnd(.38f,.75f);
+            V p={x,ground(x,z),z};
+            if(world.at(p+V{0,.3f,0})<r+.15f) continue;
+            fine=std::clamp(length(p-eye)/9.5f,.6f,2.f);
+            heads.push_back(pile(p,r,r*rnd(.5f,.9f),6));
+            const Head& f=heads.back();
+            skin(f,std::clamp(.0095f*length(p-eye),.045f,.12f));
+            world.shape(f.lo,f.hi,[&](V q){return f.mass(q)-.03f;});
+            grow(f,p,r,r*.8f,{{Fan,1.2f,.45f,.85f,-.3f,1,.3f,1.1f},{Table,.35f,.32f,.5f,.4f,1,.4f,1},{Mound,1.2f,.16f,.28f,.1f,1,.1f,1},{Staghorn,.7f,.24f,.38f,.4f,1,.3f,1},{Clump,2.4f,.08f,.15f,.1f,1,.1f,1.1f},
+                      {Leather,.8f,.12f,.2f,.55f,1,.2f,1},{Tubes,.6f,.2f,.36f,0,1,.2f,1},{Feather,.8f,.12f,.18f,0,1,.2f,1},{Crust,5,.07f,.16f,-.5f,1,0,1}},1,1);
+            finish(length(p-eye)-r);
+            ++k;
+        }
+        for(int k=0;k<120;++k) {
+            const auto& q=plan[int(rnd()*10)];
+            float a=rnd(0,tau), l=q.r*rnd(.95f,1.75f), x=q.at.x+cosf(a)*l, z=q.at.z+sinf(a)*l, r=.05f+.20f*powf(rnd(),3);
+            if(z<-1.5f || world.at(V{x,ground(x,z)+.2f,z})<r*.5f) continue;
+            loose({x,ground(x,z)+r*.15f,z},r);
+        }
+        finish(30);
+        assemble();
     }
 };
 
@@ -493,12 +556,13 @@ class Scene {
     RayKit rays;
     Camera cam;
     Water water;
-    Shader reefShader,reefShadow,reefDepth;
+    Shader reefShader,reefShadow,sandShader;
     GLuint reefVAO=0;
-    Batch reefPart,sandPart;
+    Batch reefPart,sandPart,hiddenPart;
     World world;
     std::vector<Manta> mantas;
     std::vector<Explorer> residents;
+    std::vector<Headway> watch; // one for each resident
     struct Rider {int host; V at; Swimmer s;};
     std::vector<Rider> riders;
     Shoal fusiliers,anthias;
@@ -522,8 +586,40 @@ class Scene {
         if(s.p.y>roof) f.y-=(s.p.y-roof)*1.5f;
         return f;
     }
-    // Strokes for a few beats, then glides. Harder when climbing or speeding up.
-    void wings(Manta& m,double t,float want) {
+    // Moves a manta off whatever it has come too close to, gently at first.
+    void drift(Manta& m) const {
+        Swimmer& s=m.e.s;
+        const Span now=m.wings();
+        V push{};
+        for(auto& o:mantas) if(&o!=&m) push=push+now.from(o.wings(),.5f)*.8f;
+        for(auto& o:residents) if(o.s.size>1) push=push+now.from(along(o.s),.4f)*.7f;
+        for(int i=0;i<Span::n;++i) {
+            // The body keeps a little more room than World::settle would insist on.
+            V n; const float d=world.at(now.p[i],&n)-(i==Span::n/2?.56f*m.half:now.r[i])-.25f;
+            if(d<0) push=push+n*std::min(1.f,-d*4);
+        }
+        const float l=length(push);
+        if(l>1.1f) push=push*(1.1f/l);
+        m.nudge=m.nudge+(push-m.nudge)*(1-expf(-step*4));
+        s.p=s.p+m.nudge*step;
+    }
+    // Whether a manta can loop from where it is without touching anything.
+    bool room(const Manta& m,const Camera& c) const {
+        const Swimmer& s=m.e.s;
+        const V mid=s.p+s.up*m.radius, right=cross(s.fwd,s.up);
+        const float z=dot(mid-c.pos,c.fwd);
+        if(mid.y>-m.radius-m.half*.8f-.6f || z<5 || z>15 || !c.sees(mid,-1.f) || world.at(mid)<std::min(2.3f,m.radius+m.half*.3f)) return false;
+        for(auto& o:mantas) if(&o!=&m && length(o.e.s.p-mid)<m.radius+o.half+m.half) return false;
+        for(int k=0;k<16;++k) for(int i=0;i<Span::n;++i) for(float beat:{-.5f,.5f}) {
+            const float a=k*tau/16, w=Manta::across[i];
+            const V out=s.fwd*sinf(a)-s.up*cosf(a);
+            if(world.at(mid+out*(m.radius+beat*m.half*powf(fabsf(w),1.55f))+right*(w*m.half))<Manta::chord[abs(i-Span::n/2)]*m.half+.12f) return false;
+        }
+        return true;
+    }
+    // Strokes for a few beats, then glides. Harder when climbing or speeding
+    // up, and with quiet wings where there is little room for them.
+    void wings(Manta& m,double t,float want,float free=1) {
         Swimmer& s=m.e.s;
         if(t>m.beat) {
             Random rnd(++dice*37u);
@@ -531,7 +627,7 @@ class Scene {
             m.beat=t+(m.stroke?rnd(5,11):rnd(2.5f,6));
         }
         float speed=length(s.v), effort=.15f+1.2f*sat((want-speed)/.4f)+1.3f*sat(s.fwd.y*1.4f)+(m.roll>0?.7f:0.f);
-        float drive=std::min(1.f,(m.stroke?.52f:.07f)+effort*.45f);
+        float drive=std::min(1.f,(m.stroke?.52f:.07f)+effort*.45f)*free;
         m.flap+=(drive-m.flap)*(1-expf(-step*1.6f));
         m.phase=fmodf(m.phase+step*tau*(.20f+.20f*m.flap)*(2.f/m.half),tau*64);
         m.curl+=((m.roll>0?1.f:.12f)-m.curl)*(1-expf(-step*1.5f));
@@ -546,14 +642,19 @@ class Scene {
             s.fwd=unit(rotate(s.fwd,right,turn));
             s.up=unit(rotate(s.up,right,turn));
             s.v=s.fwd*(speed+(.95f-speed)*step*.8f);
+            s.turn*=expf(-step*4); // the wings come level
             m.roll-=turn;
             if(m.roll<=0) {
                 Random rnd(++dice*41u);
                 // Often more than once.
-                if(rnd()<.45f && world.at(s.p+s.up*m.radius)>m.radius+m.half*.4f) m.roll=tau;
-                else {m.roll=0; m.feed=t+rnd(35,80); s.spin={}; s.turn=s.trail=0;}
+                if(rnd()<.45f && room(m,c)) m.roll=tau;
+                else {
+                    m.roll=0; m.feed=t+rnd(35,80); s.spin={}; s.turn=s.trail=0;
+                    // Back where it began, but not because it is stuck.
+                    m.watch={}; m.watch.from=s.p; m.watch.since=t;
+                }
             }
-            s.move(step);
+            s.move(step); drift(m);
             wings(m,t,.95f);
             return;
         }
@@ -563,6 +664,7 @@ class Scene {
             int other=int(rnd()*mantas.size());
             m.leader=rnd()<.5f && other!=int(index) && other<int(mantas.size()) && mantas[other].leader!=int(index)?other:-1;
         }
+        if(m.leader>=0 && mantas[m.leader].roll>0) m.leader=-1;
         V want;
         if(m.leader>=0) {
             // In train: close behind and a little below the one ahead.
@@ -581,23 +683,53 @@ class Scene {
         float l=length(want);
         if(l<.38f) want=(l>.02f?want*(1/l):s.fwd)*.38f;
         want=want+polite(s,c,m.half*1.25f+1.f);
-        for(auto& o:mantas) if(&o!=&m) want=want+giveWay(s,o.e.s,.85f);
-        want=world.guide(s,want,step);
-        s.steer(want,step); s.move(step); world.settle(s,step); s.animate(step);
-        wings(m,t,length(want));
+        const Span now=m.wings();
+        float close=0; // how near a wing is to the reef
+        for(auto& o:mantas) if(&o!=&m) {
+            const Span theirs=o.wings();
+            V off{};
+            for(float ahead:{0.f,.7f,1.4f,2.4f}) {
+                const V d=(o.roll>0?now.from(o.wings(ahead),1.f,neg(s.v)*ahead):now.from(theirs,1.f,(o.e.s.v-s.v)*ahead))*(1-.25f*ahead);
+                if(dot(d,d)>dot(off,off)) off=d;
+            }
+            want=want+giveWay(s,o.e.s,.85f)+off;
+            if(o.roll<=0) continue;
+            // One that is looping can't look out for the rest.
+            const V d=s.p-o.e.s.p-o.e.s.up*o.radius; const float l=length(d), need=o.radius+o.half+m.half+.4f;
+            if(l<need) want=want+unit(d)*((1-l/need)*2.4f);
+        }
+        if(m.watch.check(world,s,t,false,m.e.speed,want)) {m.leader=-1; m.e.at=-1;}
+        if(!m.watch.leaving()) {
+            want=world.guide(s,want,step);
+            // The guide looks after the body. The wings reach much further.
+            for(int i=0;i<Span::n;++i) {
+                V n; const float d=world.at(now.p[i],&n)-now.r[i], k=1-d/.6f, in=dot(want,n);
+                if(k<=0) continue;
+                want=want+n*(std::min(k,1.5f)*.5f-(in<0?in*std::min(k,1.f):0.f)); close=std::max(close,k);
+            }
+        }
+        // Whatever else it wants, the wings stay under the surface.
+        const float over=s.p.y+1.15f*m.half+.30f+1.7f*std::max(0.f,s.v.y+m.nudge.y);
+        want.y=std::min(want.y,std::max(-1.1f,-over));
+        s.steer(want,step); s.move(step);
+        drift(m);
+        world.settle(s,step);
+        // Something this wide takes its time to bank and to level out again.
+        const V up=s.up; const float turn=s.turn;
+        s.animate(step);
+        s.up=mix(up,s.up,.3f); s.up=unit(s.up-s.fwd*dot(s.up,s.fwd));
+        s.turn=lerpf(turn,s.turn,.4f);
+        wings(m,t,length(want),1-.8f*sat(close));
         // Somewhere clear and in view, with speed in hand: time to feed.
-        if(t>m.feed && s.fwd.y>-.15f && length(s.v)>.5f) {
-            V mid=s.p+s.up*m.radius, d=mid-c.pos;
-            float z=dot(d,c.fwd);
-            bool room=mid.y<-m.radius-m.half*.8f-.6f && world.at(mid)>std::min(2.3f,m.radius+m.half*.3f) && z>5 && z<15 && c.sees(mid,-1.f);
-            for(auto& o:mantas) if(&o!=&m && length(o.e.s.p-mid)<m.radius+o.half+m.half) room=false;
-            #ifdef REEF_TEST
-            if(room && getenv("MANTALOG")) fprintf(stderr,"loop: manta %zu at %.1f s\n",index,t);
+        if(t>m.feed && !m.watch.leaving() && s.fwd.y>-.15f && length(s.v)>.5f) {
+            const bool clear=room(m,c);
+#ifdef REEF_TEST
+            if(clear && getenv("MANTALOG")) fprintf(stderr,"loop: manta %zu at %.1f s\n",index,t);
 #endif
-            if(room) {m.roll=tau; m.leader=-1; s.up=unit(s.up-s.fwd*dot(s.up,s.fwd));}
+            if(clear) {m.roll=tau; m.leader=-1; s.up=unit(s.up-s.fwd*dot(s.up,s.fwd));}
         }
     }
-    void live(Explorer& e,double t,const Camera& c) {
+    void live(Explorer& e,Headway& watch,double t,const Camera& c) {
         Swimmer& s=e.s;
         V want;
         const Manta* client=nullptr;
@@ -618,14 +750,19 @@ class Scene {
         });
         want=want+polite(s,c,1.f+s.size);
         if(!client) for(auto& m:mantas) want=want+giveWay(s,m.e.s,.6f);
-        want=world.guide(s,want,step);
-        s.steer(want,step); s.move(step); world.settle(s,step); s.animate(step);
+        if(s.size>1) for(auto& o:residents) if(&o!=&e && o.s.size>1) want=want+giveWay(s,o.s,.6f);
+        if(watch.check(world,s,t,client || e.doing==Explorer::Rest,e.speed,want)) e.at=-1;
+        if(!watch.leaving()) want=world.guide(s,want,step);
+        s.steer(want,step); s.move(step);
+        if(s.size>1) for(auto& o:residents) if(&o!=&e && o.s.size>1) s.p=s.p+along(s).from(along(o.s),.4f)*(.7f*step);
+        world.settle(s,step); s.animate(step);
     }
     void advance(double t) {
         Camera c=cam;
         place(t,c);
         for(size_t i=0;i<mantas.size();++i) live(i,t,c);
-        for(auto& r:residents) live(r,t,c);
+        watch.resize(residents.size());
+        for(size_t i=0;i<residents.size();++i) live(residents[i],watch[i],t,c);
         for(auto& r:riders) {
             // Remoras ride just under the wing, trimming to stay there.
             const Manta& m=mantas[r.host]; const Swimmer& h=m.e.s;
@@ -675,28 +812,33 @@ public:
         frame.init();
         commonTextures();
         shadow.init(2048);
-        water.sunAir=unit({.40f,.84f,-.20f});
-        water.init(palette,"#define SHAFT_STEPS 10");
+        water.sunAir=unit({.44f,.80f,-.42f});
+        water.init(palette,"#define SHAFT_STEPS 6\n#define WINDOW_EDGE 1.7");
         kit.init(species(),water.env.c_str(),paint);
         rays.init(water.env.c_str());
-        reefShader.build(water.env.c_str(),"",coralVS,coralFS,"reef");
-        reefDepth.build(water.env.c_str(),"#define DEPTH_PASS",coralVS,coralFS,"reef depth");
-        reefShadow.build(water.env.c_str(),"#define SHADOW_PASS",coralVS,coralFS,"reef shadow");
+        reefShader.build(water.env.c_str(),"",bommieVS,bommieFS,"reef");
+        sandShader.build(water.env.c_str(),"#define SAND",bommieVS,bommieFS,"sand");
+        reefShadow.build(water.env.c_str(),"#define SHADOW_PASS",bommieVS,bommieFS,"reef shadow");
+        reefShader.use();
+        reefShader.set("tiles",10);
+        reliefTiles(10);
         cam.aspect=float(w)/h;
         cam.fovy=fitFov(52,cam.aspect);
         cam.far=70;
         world.init({-20,seabed-1.2f,-6},{20,-.4f,28},.25f,2.4f);
         world.floor(ground);
         {
-            Reef b(world,2026);
+            Reef b(world);
             b.garden();
             int solid=b.indices.size();
-            b.terrain(ground,-50,50,-7,48,140,120);
-            reefVAO=b.upload();
-            reefPart={0,solid}; sandPart={solid,int(b.indices.size())-solid};
+            b.floor(b.heads,50,-7,48,150,100);
+            const int all=b.indices.size();
+            b.indices.insert(b.indices.end(),b.behind.begin(),b.behind.end());
+            reefPart={0,solid}; sandPart={solid,all-solid}; hiddenPart={all,int(b.indices.size())-all};
 #ifdef REEF_TEST
-            fprintf(stderr,"Reef: %zu vertices, %zu triangles\n",b.vertices.size(),b.indices.size()/3);
+            fprintf(stderr,"Reef: %zu vertices, %zu triangles, %zu more for shadows only\n",b.vertices.size(),(b.indices.size()-b.behind.size())/3,b.behind.size()/3);
 #endif
+            reefVAO=b.pack();
         }
         Random rnd(12);
         place(0,cam);
@@ -746,6 +888,7 @@ public:
             r.s.species=4; r.s.size=rnd(.38f,.52f); r.s.seed=rnd(); r.s.phase=rnd(0,tau);
             riders.push_back(r);
         }
+        fusiliers.rescue=anthias.rescue=true;
         fusiliers.speed=.85f; fusiliers.space=1.05f; fusiliers.sight=4.5f; fusiliers.align=1.3f; fusiliers.cohere=.45f;
         for(int i=0;i<some(250);++i) {
             Swimmer s;
@@ -773,7 +916,18 @@ public:
         while(simulated<8) advance(simulated); // settle in before the first frame
         for(auto& m:mantas) {m.e.until-=simulated; m.beat-=simulated; m.feed-=simulated; m.choose-=simulated;}
         for(auto& r:residents) r.until-=simulated;
+        for(auto& m:mantas) m.watch={};
+        for(auto& w:watch) w={};
         simulated=0;
+#ifdef REEF_TEST
+        double clock=0;
+        routes("Manta Reef",world,cam,step,[&]{advance(clock); clock+=step;},[&](double) {place(clock,cam);},[&](auto f) {
+            // Listed as species 9, since they have no place among the fish.
+            for(auto& m:mantas) {Swimmer s=m.e.s; s.species=9; f(s);}
+            for(auto& r:residents) f(r.s);
+            for(auto* shoal:{&fusiliers,&anthias}) for(auto& s:shoal->fish) f(s);
+        });
+#endif
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
 #ifdef __GLIBC__
@@ -796,7 +950,7 @@ public:
         place(t,cam);
 #ifdef REEF_TEST
         if(const char* e=getenv("FISHCAM")) {
-            int k=atoi(e), n=mantas.size();
+            int k=std::max(0,atoi(e)), n=mantas.size();
             const Swimmer& s=k<n?mantas[k].e.s:k-n<int(residents.size())?residents[k-n].s:anthias.fish[0];
             V side=unit(cross(s.fwd,{0,1,0}));
             cam.look(s.p-side*(s.size*1.7f)+V{0,s.size*(k<n?.9f:.15f),0},s.p);
@@ -833,7 +987,7 @@ public:
         if(shadow.beginStatic()) {
             reefShadow.use();
             glBindVertexArray(reefVAO);
-            reefPart.draw(); sandPart.draw();
+            reefPart.draw(); sandPart.draw(); hiddenPart.draw();
         }
         shadow.beginDynamic();
         rays.draw(true);
@@ -845,14 +999,9 @@ public:
         kit.draw(false);
         GPU_MARK("fish");
         glBindVertexArray(reefVAO);
-        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
-        reefDepth.use();
-        reefPart.draw();
-        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
-        glDepthFunc(GL_LEQUAL);
         reefShader.use();
         reefPart.draw();
-        glDepthFunc(GL_LESS);
+        sandShader.use();
         sandPart.draw();
         GPU_MARK("reef");
         water.drawBackground(pipe);
@@ -862,7 +1011,7 @@ public:
         pipe.volume(water.volume);
         GPU_MARK("shafts");
         Grade g;
-        g.exposure=exposure(1.05f,4.6f,night);
+        g.exposure=exposure(1.16f,5.3f,night);
         g.bloom=lerpf(.055f,.08f,night);
         g.vignette=.32f;
         g.saturation=lerpf(1.06f,.82f,night);

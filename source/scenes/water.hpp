@@ -50,6 +50,9 @@ vec3 extraSpecular(vec3 p,vec3 n,vec3 v,float r) {return vec3(0.);}
 // The surface seen from below: Snell's window, total internal reflection
 // beyond it, and the water column in between.
 constexpr auto waterBackgroundFS=R"glsl(
+#ifndef WINDOW_EDGE
+#define WINDOW_EDGE 5. // lower for a softer edge
+#endif
 in vec2 uv;
 out vec4 pixel;
 vec3 sky(vec3 r) {
@@ -95,7 +98,7 @@ void main() {
         if(dot(r,r)<.01) c=mirror;
         else {
             float ct=max(dot(r,N),0.);
-            float F=.02+.98*pow(1.-ct,5.);
+            float F=.02+.98*pow(1.-ct,WINDOW_EDGE);
             vec3 through=sky(r)+lightColor()*.05*pow(a.z*b.z,2.)*smoothstep(.55,.75,d.y);
             c=(through*T+inscatter)*(1.-F)+mirror*F;
         }
