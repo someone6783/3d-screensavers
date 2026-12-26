@@ -287,9 +287,11 @@ struct Water {
         return unit({a.x/h*sinT,cosT,a.z/h*sinT});
     }
     void drift(FrameUniforms& f,double t,float speed=1) const {
-        float tf=float(fmod(t*speed,1000.));
-        f.d.drift[0]=fmodf(tf*.013f,1); f.d.drift[1]=fmodf(tf*.007f,1);
-        f.d.drift[2]=fmodf(-tf*.009f,1); f.d.drift[3]=fmodf(tf*.011f,1);
+        // The texture repeats every 1, but the shaders scale these offsets by
+        // tenths (.3, .6, 1.3, 2.1). Wrapping at 10 keeps every one of them
+        // whole; wrapping at 1 made the light jump.
+        const double rate[4]={.013,.007,-.009,.011};
+        for(int i=0;i<4;++i) f.d.drift[i]=float(fmod(t*speed*rate[i],10.));
     }
     // Call after the opaque geometry: only the water still in view is shaded.
     void drawBackground(const Pipeline& p) const {
