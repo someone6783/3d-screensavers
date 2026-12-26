@@ -54,6 +54,8 @@ DEFAULTS = {'enabled': 'true', 'scene': 'random', 'lighting': 'clock', 'fps': '3
             # What to show from 7 pm to 6 am when following the clock: 'same'
             # keeps the scene in its night lighting; otherwise 'random' or a scene.
             'night-scene': 'same',
+            # Minutes before changing to another scene; empty keeps the same one.
+            'change-every': '',
             # Monitor brightness while the fish show, in percent; empty leaves it.
             'brightness': '',
             # Seconds without input before the fish return over a locked screen.
@@ -92,7 +94,16 @@ def changes_at_night(settings):
     return settings.get('lighting') == 'clock' and (night == 'random' or night in installed())
 
 
-def command(settings, extra):
+def minutes_between(settings):
+    try:
+        minutes = int(settings.get('change-every', ''))
+    except ValueError:
+        return None
+    return minutes if 1 <= minutes <= 240 else None
+
+
+def command(settings, extra, chosen=None):
+    """The command for the scene in the settings, or for the chosen one."""
     names = installed()
     if not names:
         raise SystemExit('No fish scenes next to %s.' % HERE)
@@ -103,6 +114,8 @@ def command(settings, extra):
         light = '--day'
         if is_night():
             name, light = settings.get('night-scene'), '--night'
+    if chosen in names:
+        name = chosen
     if name not in names:
         name = random.choice(names)
     fps = settings.get('fps') if settings.get('fps') in RATES else '30'
@@ -250,8 +263,8 @@ def wanted_brightness(settings):
     return level if 0 <= level <= 100 and shutil.which('ddcutil') else None
 
 
-def launch(argv, level, brightness, ended):
-    """Starts a scene, dimming the monitors once it is on screen."""
+def launch(argv, level, brightness, ended, shown=None):
+    """Starts a scene, dimming the monitors and calling shown once it is on screen."""
     process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE)
     output = Gio.DataInputStream.new(process.get_stdout_pipe())
 
@@ -262,8 +275,11 @@ def launch(argv, level, brightness, ended):
             return
         if text is None:
             return
-        if text == 'showing' and level is not None and process.get_identifier():
-            brightness.set(level)
+        if text == 'showing' and process.get_identifier():
+            if level is not None:
+                brightness.set(level)
+            if shown:
+                shown(process)
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, line, None)
 
     output.read_line_async(GLib.PRIORITY_DEFAULT, None, line, None)
@@ -276,7 +292,10 @@ def daemon():
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     # night is the period the running scene was chosen for, or None if the
     # scene stays the same day and night.
-    state = {'active': False, 'process': None, 'night': None, 'switching': False}
+    # every is the minutes between scenes, since is when this one appeared, scene
+    # is its name and seen lists the scenes shown so far, so none repeats early.
+    state = {'active': False, 'process': None, 'night': None, 'switching': False,
+             'every': None, 'since': None, 'scene': None, 'seen': []}
 
     brightness = Brightness()
     brightness.restore()  # in case an earlier run ended while dimmed
@@ -296,14 +315,31 @@ def daemon():
             after = 30
         # After an idle start the wait is already over. After a manual lock,
         # or once the fish have closed, it lets the unlock screen be used.
-        argv = command(settings, ['--inside', STAGE, '--close-on-input', '--after', str(after)])
+        argv = command(settings, ['--inside', STAGE, '--close-on-input', '--after', str(after)],
+                       state['scene'])
         level = wanted_brightness(settings)
         if level is None:
             brightness.restore()
-        process = launch(argv, level, brightness, finished)
+        process = launch(argv, level, brightness, finished, shown)
+        state['scene'] = os.path.basename(argv[0])
+        if state['scene'] not in state['seen']:
+            state['seen'].append(state['scene'])
+        state['every'] = minutes_between(settings)
+        state['since'] = None
         state['night'] = is_night() if changes_at_night(settings) else None
         state['switching'] = False
         state['process'] = process
+
+    def shown(process):
+        if state['process'] is process:
+            state['since'] = time.monotonic()
+
+    def next_scene():
+        others = [name for name in installed() if name != state['scene']]
+        fresh = [name for name in others if name not in state['seen']]
+        if not fresh:
+            state['seen'] = []
+        return random.choice(fresh or others) if others else None
 
     def again():
         start()
@@ -331,18 +367,31 @@ def daemon():
         if state['process']:
             state['process'].send_signal(signal.SIGTERM)
 
-    def check_period():
-        if state['process'] and state['night'] is not None and state['night'] != is_night():
-            # finished() then starts the scene for the new period.
-            state['switching'] = True
-            stop()
+    def check_scene():
+        if not state['process'] or state['switching']:
+            return GLib.SOURCE_CONTINUE
+        if state['night'] is not None and state['night'] != is_night():
+            scene = None  # the one in the settings for the new period
+        elif (state['every'] and state['since'] is not None
+              and time.monotonic() - state['since'] >= state['every'] * 60):
+            scene = next_scene()
+            if not scene:
+                return GLib.SOURCE_CONTINUE
+        else:
+            return GLib.SOURCE_CONTINUE
+        # finished() then starts the new scene.
+        state['scene'] = scene
+        state['switching'] = True
+        stop()
         return GLib.SOURCE_CONTINUE
 
-    GLib.timeout_add_seconds(30, check_period)
+    GLib.timeout_add_seconds(5, check_scene)
 
     def changed(connection, sender, path, interface, name, parameters):
         state['active'] = bool(parameters.unpack()[0])
         if state['active']:
+            if not state['process']:
+                state['scene'], state['seen'] = None, []
             start()
         else:
             stop()
@@ -413,6 +462,18 @@ def settings_window():
         scene.set_active_id('random')
     row(2, 'Scene', scene)
 
+    minutes = minutes_between(settings)
+    change = Gtk.CheckButton(label='Every', active=minutes is not None)
+    every = Gtk.SpinButton.new_with_range(1, 240, 1)
+    every.set_value(minutes or 5)
+    every.set_sensitive(change.get_active())
+    box = Gtk.Box(spacing=6)
+    for widget in (change, every, Gtk.Label(label='minutes')):
+        box.pack_start(widget, False, False, 0)
+    box.set_tooltip_text('Starts with the scene chosen above, then changes to another at random. '
+                         'Every scene is shown before any repeats.')
+    row(3, 'Change scene', box)
+
     night = Gtk.ComboBoxText()
     night.append('same', 'Same scene, with night lighting')
     night.append('random', 'A different scene each time')
@@ -427,8 +488,8 @@ def settings_window():
         lighting.append(key, title)
     if not lighting.set_active_id(settings['lighting']):
         lighting.set_active_id('clock')
-    row(3, 'Lighting', lighting)
-    row(4, 'At night', night)
+    row(4, 'Lighting', lighting)
+    row(5, 'At night', night)
     night.set_tooltip_text('From 7 pm to 6 am, when the lighting follows the clock')
     night.set_sensitive(lighting.get_active_id() == 'clock')
 
@@ -437,7 +498,7 @@ def settings_window():
         fps.append(rate, '%s frames per second' % rate)
     if not fps.set_active_id(settings['fps']):
         fps.set_active_id('30')
-    row(5, 'Frame rate', fps)
+    row(6, 'Frame rate', fps)
 
     level = wanted_brightness(settings)
     dim = Gtk.CheckButton(label='Set to', active=level is not None)
@@ -450,12 +511,14 @@ def settings_window():
     box.set_tooltip_text('Monitor brightness while the fish show. '
                          'The earlier brightness comes back when they close.')
     box.set_sensitive(shutil.which('ddcutil') is not None)
-    row(6, 'Brightness', box)
+    row(7, 'Brightness', box)
     brightness = Brightness()
 
     def store(*_):
         settings['enabled'] = 'true' if enabled.get_active() else 'false'
         settings['scene'] = scene.get_active_id()
+        every.set_sensitive(change.get_active())
+        settings['change-every'] = str(every.get_value_as_int()) if change.get_active() else ''
         settings['lighting'] = lighting.get_active_id()
         settings['night-scene'] = night.get_active_id()
         night.set_sensitive(settings['lighting'] == 'clock')
@@ -464,6 +527,8 @@ def settings_window():
         settings['brightness'] = str(percent.get_value_as_int()) if dim.get_active() else ''
         save(settings)
 
+    change.connect('toggled', store)
+    every.connect('value-changed', store)
     dim.connect('toggled', store)
     percent.connect('value-changed', store)
     enabled.connect('notify::active', store)
@@ -471,7 +536,7 @@ def settings_window():
         combo.connect('changed', store)
 
     buttons = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)
-    grid.attach(buttons, 0, 7, 2, 1)
+    grid.attach(buttons, 0, 8, 2, 1)
     cinnamon = Gtk.Button(label='Screensaver settings…')
     cinnamon.connect('clicked', lambda _: GLib.spawn_async(['cinnamon-settings', 'screensaver'],
                                                            flags=GLib.SpawnFlags.SEARCH_PATH))
