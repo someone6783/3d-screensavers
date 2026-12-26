@@ -217,11 +217,13 @@ void main() {
     if(kind<2) swim.x*=.56;
     if(kind==3) swim.x*=1.13;
 #endif
-    float amp=(.010*(1.-t)+.116*t*t*t)*swim.x;
+    // As in fishkit.hpp: the head swings a little to balance the tail.
+    float ahead=1.-t;
+    float amp=(.006+.018*ahead*ahead*ahead*ahead+.112*t*t*t)*swim.x;
     float r=t-.405;
     float curve=mix(swim.z,fins.x,smoothstep(.25,.98,t));
     float bend=amp*sin(wave)-curve*r*r*.63;
-    float slope=(.348*t*t-.010)*swim.x*sin(wave)-5.85*amp*cos(wave)-1.26*curve*r;
+    float slope=(.336*t*t-.072*ahead*ahead*ahead)*swim.x*sin(wave)-5.85*amp*cos(wave)-1.26*curve*r;
     vec2 dir=normalize(vec2(1.,slope));
     p.x-=.435+dir.y*p.z+.036*t*t*t*t*t*swim.x*swim.x;
     p.z=p.z*dir.x+bend;

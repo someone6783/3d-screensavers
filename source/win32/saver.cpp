@@ -78,10 +78,12 @@ namespace {
 
 enum Lighting : DWORD {FollowClock=0,AlwaysDay=1,AlwaysNight=2};
 const DWORD rates[]={20,30,60};
+const char *const qualityText[]={"Efficient: for old or busy graphics cards","Balanced: drawn fish, smooth edges",
+                                 "Realistic: fish from photographs","Ultra: for fast graphics cards"};
 const char keyPath[]="Software\\Fish Screensavers\\" SAVER_NAME;
 
 struct Settings {
-    DWORD lighting=FollowClock,fps=30;
+    DWORD lighting=FollowClock,fps=30,look=DWORD(quality);
     void load() {
         DWORD v,size=sizeof v;
         if(RegGetValueA(HKEY_CURRENT_USER,keyPath,"Lighting",RRF_RT_REG_DWORD,nullptr,&v,&size)==ERROR_SUCCESS && v<=2)
@@ -89,12 +91,16 @@ struct Settings {
         size=sizeof v;
         if(RegGetValueA(HKEY_CURRENT_USER,keyPath,"FPS",RRF_RT_REG_DWORD,nullptr,&v,&size)==ERROR_SUCCESS && v>=10 && v<=60)
             fps=v;
+        size=sizeof v;
+        if(RegGetValueA(HKEY_CURRENT_USER,keyPath,"Quality",RRF_RT_REG_DWORD,nullptr,&v,&size)==ERROR_SUCCESS && v<DWORD(qualityCount))
+            look=v;
     }
     void save() const {
         HKEY key;
         if(RegCreateKeyExA(HKEY_CURRENT_USER,keyPath,0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS) return;
         RegSetValueExA(key,"Lighting",0,REG_DWORD,reinterpret_cast<const BYTE*>(&lighting),sizeof lighting);
         RegSetValueExA(key,"FPS",0,REG_DWORD,reinterpret_cast<const BYTE*>(&fps),sizeof fps);
+        RegSetValueExA(key,"Quality",0,REG_DWORD,reinterpret_cast<const BYTE*>(&look),sizeof look);
         RegCloseKey(key);
     }
     bool night() const {
@@ -117,6 +123,7 @@ struct App {
     POINT mouse{};
     bool quit=false,paused=false;
     bool moved=false;       // the monitors changed
+    bool nextQuality=false; // G was pressed
     double settled=.33;     // the pointer may jump by itself before then
     double elapsed() const {return Seconds(Clock::now()-start).count();}
 } app;
@@ -136,7 +143,13 @@ LRESULT CALLBACK saverProc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
             else if(std::abs(p.x-app.mouse.x)+std::abs(p.y-app.mouse.y)>6) app.quit=true;
         }
         break;
-    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+    case WM_KEYDOWN:
+        if(full && wp=='G') {
+            if(!(lp&(1<<30))) app.nextQuality=true; // not when held down
+            break;
+        }
+        [[fallthrough]];
+    case WM_SYSKEYDOWN:
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_XBUTTONDOWN:
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
         if(full) app.quit=true;
@@ -293,6 +306,7 @@ struct Capture {int w=0,h=0; double t=0; const char *path=nullptr;};
 int runSaver(HWND parent,const Capture& capture) {
     Settings settings;
     settings.load();
+    quality=int(settings.look);
     registerClasses();
     RECT area{0,0,capture.w,capture.h};
     if(app.run==Run::Full) {
@@ -375,6 +389,7 @@ int runSaver(HWND parent,const Capture& capture) {
     auto deadline=start;
     double nextClock=10;
     double missed=0; // the scene's clock stops while the monitors are off
+    double shown=-1; // marks for the quality are on screen until then
     while(!app.quit) {
         pump();
         if(app.quit) break;
@@ -384,6 +399,23 @@ int runSaver(HWND parent,const Capture& capture) {
         if(t>=nextClock) {
             nextClock=t+10;
             night=settings.night();
+        }
+        if(app.nextQuality) {
+            app.nextQuality=false;
+            if(scene) {
+                quality=(quality+1)%qualityCount;
+                scene.reset();
+                destroyContext();
+                try {
+                    createContext();
+                    scene.reset(new Scene(w,h));
+                } catch(const std::exception&) {break;}
+                ready();
+                deadline=Clock::now();
+                missed=Seconds(deadline-start).count();
+                shown=missed+2.5;
+            }
+            continue;
         }
         if(app.moved) {
             app.moved=false;
@@ -422,6 +454,7 @@ int runSaver(HWND parent,const Capture& capture) {
         pace.begin();
         scene->render(t-missed);
         pace.end();
+        if(t<shown) showQuality(w,h);
         SwapBuffers(app.dc);
         if(pace.update(t)) scene->setScale(pace.scale);
         deadline+=tick;
@@ -450,6 +483,8 @@ INT_PTR CALLBACK configProc(HWND d,UINT msg,WPARAM wp,LPARAM) {
             if(rates[i]==s.fps) chosen=i;
         }
         SendDlgItemMessageA(d,IDC_FPS,CB_SETCURSEL,chosen,0);
+        for(const char *text:qualityText) SendDlgItemMessageA(d,IDC_QUALITY,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text));
+        SendDlgItemMessageA(d,IDC_QUALITY,CB_SETCURSEL,s.look,0);
         return TRUE;
     }
     if(msg==WM_COMMAND && LOWORD(wp)==IDOK) {
@@ -457,6 +492,8 @@ INT_PTR CALLBACK configProc(HWND d,UINT msg,WPARAM wp,LPARAM) {
         s.lighting=IsDlgButtonChecked(d,IDC_DAY)?AlwaysDay:IsDlgButtonChecked(d,IDC_NIGHT)?AlwaysNight:FollowClock;
         LRESULT i=SendDlgItemMessageA(d,IDC_FPS,CB_GETCURSEL,0,0);
         s.fps=rates[i>=0 && i<3?i:1];
+        i=SendDlgItemMessageA(d,IDC_QUALITY,CB_GETCURSEL,0,0);
+        if(i>=0 && i<qualityCount) s.look=DWORD(i);
         s.save();
         EndDialog(d,IDOK);
         return TRUE;

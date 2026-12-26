@@ -9,7 +9,7 @@ screen underneath. If the screen stays locked, the fish come back once the
 unlock screen has gone.
 
   fish-screensaver daemon    run in the background (started at login)
-  fish-screensaver settings  choose the scenes, lighting, frame rate and brightness
+  fish-screensaver settings  choose the scenes, lighting, quality and brightness
   fish-screensaver preview   show the chosen scene now; move the mouse to close
 """
 import configparser
@@ -58,9 +58,16 @@ LIGHTING = [('clock', 'Follow the clock (night from 7 pm to 6 am)'),
             ('day', 'Always day'),
             ('night', 'Always night')]
 RATES = ['20', '30', '60']
+QUALITIES = [('efficient', 'Efficient: for old or busy graphics cards'),
+             ('balanced', 'Balanced: drawn fish, smooth edges'),
+             ('realistic', 'Realistic: fish from photographs'),
+             ('ultra', 'Ultra: for fast graphics cards')]
 # The title of the Cinnamon screensaver's full-screen window.
 STAGE = 'cinnamon-screensaver-window'
 DEFAULTS = {'enabled': 'true', 'scene': 'random', 'lighting': 'clock', 'fps': '30',
+            # How much work to spend on the picture. The scenes read this line
+            # themselves too, for MATE, Xfce and xscreensaver.
+            'quality': 'realistic',
             # What to show from 7 pm to 6 am when following the clock: 'same'
             # keeps the scene in its night lighting; otherwise 'random' or a scene.
             'night-scene': 'same',
@@ -129,7 +136,10 @@ def command(settings, extra, chosen=None):
     if name not in names:
         name = random.choice(names)
     fps = settings.get('fps') if settings.get('fps') in RATES else '30'
-    return [os.path.join(HERE, name), '--fps', fps, light] + extra
+    quality = settings.get('quality')
+    if quality not in dict(QUALITIES):
+        quality = DEFAULTS['quality']
+    return [os.path.join(HERE, name), '--fps', fps, '--quality', quality, light] + extra
 
 
 class Brightness:
@@ -510,6 +520,15 @@ def settings_window():
         fps.set_active_id('30')
     row(6, 'Frame rate', fps)
 
+    quality = Gtk.ComboBoxText()
+    for key, title in QUALITIES:
+        quality.append(key, title)
+    if not quality.set_active_id(settings['quality']):
+        quality.set_active_id(DEFAULTS['quality'])
+    quality.set_tooltip_text('If the graphics card falls behind, the scenes draw fewer pixels by themselves. '
+                             'Press G while a scene is showing to compare.')
+    row(7, 'Quality', quality)
+
     level = wanted_brightness(settings)
     dim = Gtk.CheckButton(label='Set to', active=level is not None)
     percent = Gtk.SpinButton.new_with_range(0, 100, 5)
@@ -521,7 +540,7 @@ def settings_window():
     box.set_tooltip_text('Monitor brightness while the fish show. '
                          'The earlier brightness comes back when they close.')
     box.set_sensitive(shutil.which('ddcutil') is not None)
-    row(7, 'Brightness', box)
+    row(8, 'Brightness', box)
     brightness = Brightness()
 
     def store(*_):
@@ -533,6 +552,7 @@ def settings_window():
         settings['night-scene'] = night.get_active_id()
         night.set_sensitive(settings['lighting'] == 'clock')
         settings['fps'] = fps.get_active_id()
+        settings['quality'] = quality.get_active_id()
         percent.set_sensitive(dim.get_active())
         settings['brightness'] = str(percent.get_value_as_int()) if dim.get_active() else ''
         save(settings)
@@ -542,11 +562,11 @@ def settings_window():
     dim.connect('toggled', store)
     percent.connect('value-changed', store)
     enabled.connect('notify::active', store)
-    for combo in (scene, night, lighting, fps):
+    for combo in (scene, night, lighting, fps, quality):
         combo.connect('changed', store)
 
     buttons = Gtk.Box(spacing=6, halign=Gtk.Align.END, margin_top=6)
-    grid.attach(buttons, 0, 8, 2, 1)
+    grid.attach(buttons, 0, 9, 2, 1)
     cinnamon = Gtk.Button(label='Screensaver settings…')
     cinnamon.connect('clicked', lambda _: GLib.spawn_async(['cinnamon-settings', 'screensaver'],
                                                            flags=GLib.SpawnFlags.SEARCH_PATH))

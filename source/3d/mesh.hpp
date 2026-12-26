@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 #include "../gl.hpp"
-#include "../pace.hpp"
+#include "../pace.hpp" // and quality.hpp
 #include <cstring>
 
 constexpr float pi=3.14159265f, tau=2*pi;
@@ -75,7 +75,7 @@ inline void filterSlopes() {
         if(!std::strcmp(name,"GL_EXT_texture_filter_anisotropic") || !std::strcmp(name,"GL_ARB_texture_filter_anisotropic")) {
             GLfloat limit=1;
             glGetFloatv(0x84FF /*MAX_TEXTURE_MAX_ANISOTROPY*/, &limit);
-            glTexParameterf(GL_TEXTURE_2D,0x84FE /*MAX_ANISOTROPY*/,std::min(8.f,limit));
+            glTexParameterf(GL_TEXTURE_2D,0x84FE /*MAX_ANISOTROPY*/,std::min(detail().slopes,limit));
             break;
         }
     }
@@ -102,7 +102,7 @@ struct ScaledFrame {
         GLint limit=0;
         glGetIntegerv(GL_MAX_SAMPLES,&limit);
         // Two samples smooth the foliage for a third of the cost of four.
-        int samples=std::min(2,int(limit));
+        int samples=detail().samples>1?std::min(detail().samples,int(limit)):0;
         auto attach=[&](int buffer,int count,GLenum format,GLenum slot,int a,int b) {
             glBindRenderbuffer(GL_RENDERBUFFER,store[buffer]);
             glRenderbufferStorageMultisample(GL_RENDERBUFFER,count,format,a,b);

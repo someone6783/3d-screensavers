@@ -5,6 +5,24 @@
 // the resolution goes back up. Include after the OpenGL functions.
 #include <algorithm>
 #include <cmath>
+#include "quality.hpp"
+
+// Marks along the foot of the picture, filled up to the setting in use.
+inline void showQuality(int w,int h) {
+    const int a=std::max(6,h/90),x=(w-(qualityCount*2-1)*a)/2,y=h/14;
+    GLfloat was[4];
+    glGetFloatv(GL_COLOR_CLEAR_VALUE,was);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glEnable(GL_SCISSOR_TEST);
+    for(int i=0;i<qualityCount;++i) {
+        const float c=i<=quality?.95f:.22f;
+        glScissor(x+i*2*a,y,a,a);
+        glClearColor(c,c,c,1);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(was[0],was[1],was[2],was[3]);
+}
 
 class Pace {
     static constexpr int slots=4;
@@ -22,7 +40,7 @@ public:
         GLint tex=0,buffer=0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE,&tex);
         glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE,&buffer);
-        return std::min({1.f,sqrtf(8.4e6f/(float(w)*h)),float(std::min(tex,buffer))/std::max(w,h)});
+        return std::min({1.f,detail().resolution,sqrtf(8.4e6f/(float(w)*h)),float(std::min(tex,buffer))/std::max(w,h)});
     }
     // Called once per context. A layout change destroys the previous one.
     float init(int w,int h,int fps) {

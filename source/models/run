@@ -1,0 +1,5 @@
+#!/bin/bash
+# Runs the scan tools with their Python packages (see README.md in source/models).
+here=$(dirname "$(readlink -f "$0")")
+export LD_LIBRARY_PATH="$here/../build/models/lib:$LD_LIBRARY_PATH"
+exec "${SCAN_PYTHON:-$here/../build/models/venv/bin/python}" "$here/$1.py" "${@:2}"

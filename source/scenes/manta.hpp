@@ -49,8 +49,13 @@ flat out float vSeed;
 // The stroke starts at the shoulder and runs out to the tip and back to the
 // trailing edge, so the wing is a travelling wave and not a hinged board.
 vec3 bent(vec3 p) {
-    float a=abs(p.z), out1=pow(a,1.55), ph=iFwd.w-1.35*a+1.25*p.x;
-    float lift=.60*iUp.w*out1*sin(ph)+.10*a*a-.045*iUp.w*sin(iFwd.w);
+    // Filmed mantas (Fish and others, 2016) push down in 43 parts of a beat out
+    // of 100 and lift for the other 57. The outer wing follows the inner and
+    // its trailing edge the leading one, so that the tips twist, and between
+    // beats they glide with the wings held up.
+    float a=abs(p.z), out1=pow(a,1.55), ph=iFwd.w-1.5*a+(1.15+1.1*a)*p.x;
+    ph-=.22*sin(ph);
+    float lift=.60*iUp.w*out1*sin(ph)+(.09+.17*max(0.,1.-2.2*iUp.w))*a*a-.045*iUp.w*sin(iFwd.w);
     // In a turn the inner wing drops a little and the outer one reaches.
     lift+=iMisc.z*p.z*a*.16;
     float draw=1.-.20*lift*lift/max(a*a,.04)*a;
@@ -309,8 +314,8 @@ struct Manta {
         Span b;
         for(int i=0;i<Span::n;++i) {
             const int k=abs(i-Span::n/2);
-            const float z=across[i], a=fabsf(z), x=k==3?-.27f:-.03f*k, o=powf(a,1.55f), ph=phase-1.35f*a+1.25f*x;
-            const float lift=.60f*flap*o*sinf(ph)+.10f*a*a-.045f*flap*sinf(phase)+s.turn*z*a*.16f;
+            const float z=across[i], a=fabsf(z), x=k==3?-.27f:-.03f*k, o=powf(a,1.55f), beat=phase-1.5f*a+(1.15f+1.1f*a)*x, ph=beat-.22f*sinf(beat);
+            const float lift=.60f*flap*o*sinf(ph)+(.09f+.17f*std::max(0.f,1-2.2f*flap))*a*a-.045f*flap*sinf(phase)+s.turn*z*a*.16f;
             const float draw=1-.20f*lift*lift/std::max(a*a,.04f)*a;
             b.p[i]=s.p+(s.fwd*(x-.10f*o*fabsf(flap*cosf(ph)))+s.up*lift+right*(z*draw))*half;
             b.r[i]=chord[k]*half;
@@ -405,6 +410,12 @@ void paintFin(inout Skin k,int fin,vec3 lp,vec4 d,float seed) {
 void eyePaint(inout Skin k,float r) {}
 )glsl";
 
+SCAN(fusilier,"fusilier")
+SCAN(anthias,"anthias")
+SCAN(stripey,"stripey")
+SCAN(remora,"remora")
+SCAN(reef_shark,"reef-shark")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(6);
     {
@@ -417,7 +428,8 @@ inline std::vector<Spec> species() {
         s.caudal={.34f,.23f,.75f,1.05f,.05f};
         s.pectoral={.20f,-.02f,.12f,.025f,.5f,.25f};
         s.eyeS=.07f; s.eyeY=.015f; s.eyeR=.026f; s.iris={.75f,.78f,.8f};
-        s.waves=.92f; s.stiffness=2.6f; s.pivot=.38f; s.rings=16; s.sides=10; s.detail=0;
+        s.waves=1.f; s.stiffness=2.6f; s.pivot=.38f; s.rings=16; s.sides=10; s.detail=0;
+        s.scan=scan_fusilier; s.look=ScanLook::silvery(); s.look.live(1.5f,1.6f);
     }
     {
         Spec& s=out[1]; // Anthias
@@ -430,7 +442,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.25f,-.02f,.13f,.035f,.5f,.25f};
         s.pelvic={.26f,0,.14f,.02f,.3f,.5f};
         s.eyeS=.085f; s.eyeY=.03f; s.eyeR=.030f; s.iris={.65f,.45f,.75f};
-        s.waves=.9f; s.stiffness=2.3f; s.pivot=.37f; s.rings=16; s.sides=10; s.detail=0;
+        s.waves=.95f; s.stiffness=2.3f; s.pivot=.37f; s.rings=16; s.sides=10; s.detail=0;
+        s.scan=scan_anthias; s.look.live(1.8f,1.45f,{1.15f,.95f,.9f});
     }
     {
         Spec& s=out[2]; // Butterflyfish
@@ -443,7 +456,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.27f,-.03f,.14f,.04f,.5f,.25f};
         s.pelvic={.28f,0,.13f,.03f,.3f,.5f};
         s.eyeS=.095f; s.eyeY=.035f; s.eyeR=.026f; s.iris={.4f,.25f,.1f};
-        s.waves=.7f; s.stiffness=2.8f; s.pivot=.36f; s.amplitude=.55f;
+        s.waves=.9f; s.stiffness=2.8f; s.pivot=.36f; s.amplitude=.65f;
+        s.scan=scan_stripey; s.look.live(1.35f,1.4f);
     }
     {
         Spec& s=out[3]; // Cleaner wrasse
@@ -469,6 +483,7 @@ inline std::vector<Spec> species() {
         s.pelvic={.21f,0,.08f,.02f,.3f,.5f};
         s.eyeS=.075f; s.eyeY=.0f; s.eyeR=.016f; s.iris={.5f,.5f,.4f};
         s.waves=1.f; s.stiffness=2.2f; s.pivot=.4f; s.rings=24; s.sides=14;
+        s.scan=scan_remora;
     }
     {
         Spec& s=out[5]; // Whitetip reef shark
@@ -482,7 +497,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.25f,-.030f,.185f,.085f,1.5f,.35f,1.f};
         s.pelvic={.52f,0,.065f,.045f,.6f,.5f,.8f};
         s.eyeS=.065f; s.eyeY=.012f; s.eyeR=.011f; s.iris={.6f,.62f,.5f}; s.pupil=.35f;
-        s.waves=.9f; s.stiffness=2.f; s.pivot=.40f; s.amplitude=1.05f; s.rings=44; s.sides=24;
+        s.waves=.95f; s.stiffness=2.f; s.pivot=.40f; s.amplitude=1.05f; s.sway=.24f; s.breath=.003f; s.rings=44; s.sides=24;
+        s.scan=scan_reef_shark; s.look={1.1f,.12f,.4f,.02f,.1f}; s.look.live(1.4f,1.1f);
     }
     return out;
 }
@@ -595,7 +611,7 @@ class Scene {
         for(auto& o:residents) if(o.s.size>1) push=push+now.from(along(o.s),.4f)*.7f;
         for(int i=0;i<Span::n;++i) {
             // The body keeps a little more room than World::settle would insist on.
-            V n; const float d=world.at(now.p[i],&n)-(i==Span::n/2?.56f*m.half:now.r[i])-.25f;
+            V n; const float d=world.at(now.p[i],&n)-(i==Span::n/2?.56f*m.half:now.r[i])-.36f;
             if(d<0) push=push+n*std::min(1.f,-d*4);
         }
         const float l=length(push);
@@ -873,8 +889,8 @@ public:
             return first;
         };
         Gait shark; shark.stride=.62f; shark.idle=.5f; shark.row=0; shark.lean=.35f; shark.fold=0; shark.supple=1.2f;
-        Gait picker; picker.coast=.8f; picker.row=1.2f; picker.idle=.25f; picker.supple=1.1f;
-        Gait dart; dart.coast=.9f; dart.row=1.5f; dart.idle=.4f; dart.stride=.8f;
+        Gait picker; picker.coast=.8f; picker.row=1.2f; picker.idle=.25f; picker.supple=1.1f; picker.fly=1.5f;
+        Gait dart; dart.coast=.9f; dart.row=1.5f; dart.idle=.4f; dart.stride=.8f; dart.fly=3.2f;
         // The sharks cruise low and rarely stop.
         for(size_t i=resident(5,2,1.55f,.62f,.8f,shark,.09f);i<residents.size();++i) {
             auto& e=residents[i];

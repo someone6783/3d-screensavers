@@ -244,6 +244,10 @@ struct Shader {
     // Common header + scene environment + defines + body.
     void build(const char* env,const char* defines,const char* vs,const char* fs,const char* label) {
         std::string head=std::string(commonGLSL)+defines+"\n"+env+"\n";
+        // After the version, which has to come first.
+        char setting[64];
+        snprintf(setting,sizeof setting,"#define QUALITY %d\n#define MARCH %.2f\n",quality,detail().march);
+        head.insert(head.find('\n')+1,setting);
         build(head+vs,head+fs,label);
     }
     GLint loc(const char* n) const {return glGetUniformLocation(id,n);}
@@ -395,6 +399,7 @@ struct ShadowMap {
     }
     // Pass still=false when nothing in the scene is static, to skip the cache.
     void init(int n,bool still=true) {
+        n=int(n*detail().shadow)/64*64;
         size=n;
         if(still) depthTarget(n,cacheTex,cacheFBO,false);
         depthTarget(n,tex,fbo,true);
@@ -657,7 +662,7 @@ class Pipeline {
         GLint colour=1,deep=1;
         glGetIntegerv(GL_MAX_COLOR_TEXTURE_SAMPLES,&colour);
         glGetIntegerv(GL_MAX_DEPTH_TEXTURE_SAMPLES,&deep);
-        const int wanted=std::max(1,std::min({2,int(colour),int(deep)}));
+        const int wanted=std::max(1,std::min({detail().samples,int(colour),int(deep)}));
         auto attach=[&](GLuint& tex,int unit,GLenum format,GLenum slot) {
             glGenTextures(1,&tex);
             glActiveTexture(GL_TEXTURE0+unit);
@@ -677,8 +682,9 @@ class Pipeline {
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,hdrTex,0);
         if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
             throw std::runtime_error("Unable to allocate the HDR frame buffer.");
-        // Shafts of light are soft, so a quarter of the resolution is plenty.
-        vw=(W+3)/4; vh=(H+3)/4;
+        // Shafts of light are soft, so about a quarter of the resolution is plenty.
+        const int coarse=detail().shafts;
+        vw=(W+coarse-1)/coarse; vh=(H+coarse-1)/coarse;
         glGenFramebuffers(2,volFBO);
         for(int i=0;i<2;++i) {
             volTex[i]=makeTexture2D(8,vw,vh,GL_RGBA16F,GL_RGBA,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
@@ -686,7 +692,7 @@ class Pipeline {
             glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,volTex[i],0);
         }
         int w2=W,h2=H;
-        for(int i=0;i<7 && w2>8 && h2>8;++i) {
+        for(int i=0;i<detail().bloom && w2>8 && h2>8;++i) {
             w2=(w2+1)/2; h2=(h2+1)/2;
             GLuint t=makeTexture2D(7,w2,h2,HDR,GL_RGB,GL_HALF_FLOAT,nullptr,GL_CLAMP_TO_EDGE,false);
             GLuint f; glGenFramebuffers(1,&f);

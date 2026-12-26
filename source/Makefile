@@ -1,7 +1,7 @@
 CXX ?= g++
 FLAGS = -std=c++17 -O3 -Wall -Wextra -Wpedantic
 LIBS = -lX11 -lXrandr -lXext -lGL -lpng
-COMMON = main.cpp gl.hpp pace.hpp species.hpp assets.S art/fish.png build/light.bin
+COMMON = main.cpp gl.hpp pace.hpp quality.hpp species.hpp assets.S art/fish.png build/light.bin
 FLAT = art/reef.png aquarium.hpp models.hpp shaders.hpp
 DEPTH = $(wildcard 3d/*.hpp)
 
@@ -51,7 +51,7 @@ tank: ../FishTank ../FishTank-Night
 build/testtank: $(TANK)
 	$(CXX) $(TANK_FLAGS) -DREEF_TEST main.cpp assets.S -o $@ $(LIBS)
 
-POND = main.cpp gl.hpp pace.hpp 3d/mesh.hpp 3d/material.hpp $(wildcard pond/*.hpp) pond/assets.S art/koi.png build/light.bin
+POND = main.cpp gl.hpp pace.hpp quality.hpp 3d/mesh.hpp 3d/material.hpp $(wildcard pond/*.hpp) pond/assets.S art/koi.png build/light.bin
 POND_FLAGS = $(FLAGS) -DREEF_3D -DKOI_POND
 
 pond: ../KoiPond ../KoiPond-Night
@@ -66,7 +66,9 @@ build/testpond: $(POND)
 	$(CXX) $(POND_FLAGS) -DREEF_TEST main.cpp pond/assets.S -o $@ $(LIBS)
 
 # Procedural scenes. Each has its main header in scenes/ and needs no artwork.
-SCENE_COMMON = main.cpp gl.hpp pace.hpp 3d/mesh.hpp scenes/engine.hpp scenes/fishkit.hpp scenes/navigate.hpp scenes/water.hpp scenes/coral.hpp scenes/check.hpp scenes/assets.S build/light.bin
+# Fish modelled from photographs; models/bake.py makes these.
+SCANS = scenes/scans.hpp $(wildcard models/baked/*.scan)
+SCENE_COMMON = main.cpp gl.hpp pace.hpp quality.hpp 3d/mesh.hpp $(SCANS) scenes/engine.hpp scenes/fishkit.hpp scenes/navigate.hpp scenes/water.hpp scenes/coral.hpp scenes/check.hpp scenes/assets.S build/light.bin
 SCENE_FLAGS = $(FLAGS) -DREEF_3D
 SCENE_TARGETS =
 
@@ -110,8 +112,8 @@ WIN_CXX = x86_64-w64-mingw32-g++
 WIN_RES = x86_64-w64-mingw32-windres
 WIN_FLAGS = -std=c++17 -O3 -Wall -Wextra -Wno-unused-function -I. -mwindows -static -s -Wl,--stack,16777216
 WIN_LIBS = -lopengl32 -lgdi32 -lole32 -lwindowscodecs -luuid -lwinmm -ladvapi32
-WIN_COMMON = win32/saver.cpp win32/glload.hpp win32/resource.h pace.hpp gl.hpp 3d/mesh.hpp build/light.bin
-WIN_PROCEDURAL = scenes/engine.hpp scenes/fishkit.hpp scenes/navigate.hpp scenes/water.hpp scenes/coral.hpp
+WIN_COMMON = win32/saver.cpp win32/glload.hpp win32/resource.h pace.hpp quality.hpp gl.hpp 3d/mesh.hpp build/light.bin
+WIN_PROCEDURAL = $(SCANS) scenes/engine.hpp scenes/fishkit.hpp scenes/navigate.hpp scenes/water.hpp scenes/coral.hpp
 WIN_TARGETS =
 
 # $(1) file name, $(2) name shown in Windows, $(3) defines, $(4) assets, $(5) other sources

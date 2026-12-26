@@ -69,6 +69,10 @@ void main() {
 
 enum {Hammer,Jack,Creole,Idol};
 
+SCAN(hammerhead,"hammerhead")
+SCAN(bigeye_jack,"bigeye-jack")
+SCAN(sunrise_perch,"sunrise-perch")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> all(4);
     auto& h=all[Hammer];
@@ -77,7 +81,8 @@ inline std::vector<Spec> species() {
             {.549f,.043f,-.036f,.041f},{.677f,.03f,-.023f,.023f},{.752f,.023f,-.014f,.014f},
             {.815f,.031f,-.017f,.013f}};
     h.bodyEnd=.815f; h.rings=44; h.sides=20; h.eyeR=.009f; h.iris={.398f,.436f,.358f}; h.pupil=.78f;
-    h.stiffness=2.49f; h.waves=.69f; h.amplitude=1.26f;
+    h.stiffness=2.49f; h.waves=.8f; h.amplitude=1.26f; h.sway=.3f; h.breath=.002f;
+    h.scan=scan_hammerhead; h.look={1.15f,.12f,.4f,.02f,.1f}; h.look.live(1.75f,1.1f,{.94f,1.f,1.04f});
     auto& j=all[Jack];
     j.body={{0,.036f,-.012f,.016f},{.066f,.085f,-.05f,.05f},{.167f,.126f,-.108f,.078f},
             {.326f,.142f,-.136f,.084f},{.503f,.105f,-.112f,.064f},{.697f,.032f,-.038f,.019f},
@@ -89,6 +94,7 @@ inline std::vector<Spec> species() {
     j.pectoral={.244f,-.017f,.287f,.038f,.27f,-.24f};
     j.caudal={.327f,.224f,.827f,1.15f,.085f}; j.stiffness=3.1f;
     j.detail=0; j.rings=15; j.sides=9;
+    j.scan=scan_bigeye_jack; j.look=ScanLook::silvery(); j.look.live(1.7f,1.2f);
     auto& c=all[Creole];
     c.body={{0,.023f,-.011f,.012f},{.14f,.112f,-.083f,.061f},{.32f,.138f,-.111f,.074f},
             {.61f,.078f,-.074f,.048f},{.758f,.042f,-.038f,.024f}};
@@ -97,6 +103,7 @@ inline std::vector<Spec> species() {
     c.anal={.5f,.693f,.036f,.101f,.027f,.29f,.6f,.95f};
     c.caudal={.312f,.241f,.675f,.85f}; c.pectoral={.205f,-.026f,.159f,.047f,.33f,.32f};
     c.detail=0; c.sides=10; c.rings=16;
+    c.scan=scan_sunrise_perch; c.look.live(1.7f,1.45f);
     auto& f=all[Idol];
     f.body={{0,-.024f,-.061f,.011f},{.108f,-.009f,-.092f,.031f},{.218f,.131f,-.151f,.061f},
             {.368f,.232f,-.222f,.071f},{.547f,.195f,-.198f,.054f},{.742f,.061f,-.057f,.019f},
@@ -256,12 +263,8 @@ struct Sharks {
         glBufferData(GL_ARRAY_BUFFER,instances.size()*sizeof(FishInstance),instances.data(),GL_STREAM_DRAW);
     }
     void draw(FishKit& kit,bool shadow) const {
-        auto& shader=shadow?kit.shadow:kit.main;
-        auto& s=kit.specs[Hammer];
-        shader.use();
-        shader.set("species",Hammer);
-        shader.set("swim",s.waves,s.stiffness,s.pivot,s.amplitude);
-        shader.set("eyeInfo",s.iris.x,s.iris.y,s.iris.z,s.pupil);
+        if(kit.scanned(Hammer)) return;
+        kit.use(Hammer,shadow);
         glBindVertexArray(vao);
         if(!shadow) glEnable(GL_CULL_FACE);
         // Every shark casts a shadow; those far off are drawn from the coarse mesh.
@@ -724,7 +727,7 @@ struct Current {
             bool clean=i<cleaners;
             Swimmer s;
             s.species=clean?Idol:Creole; s.size=clean?.303f:rnd(.186f,.309f);
-            s.gait={.74f,.38f,.77f,1,.34f,0,.23f,.66f};
+            s.gait={.74f,.38f,.77f,1,.34f,0,.23f,.66f,clean?1.4f:0};
             s.maxTurn=clean?3.9f:5.18f; s.maxPitch=.96f; s.accel=2.73f; s.seed=rnd(); s.phase=rnd(0,tau);
             s.goal=clean?station+V{.23f*(i-1),1.12f,-.22f}:
                 V{(i%2?1.f:-1.f)*half*rnd(.34f,.86f),rnd(-1.06f,-.41f),rnd(-1.74f,1.13f)};
@@ -822,6 +825,11 @@ struct Current {
             }
             wish=wish+berth[i];
             if(length(wish)>1.62f) wish=unit(wish)*1.62f;
+            // Tagged hammerheads spend most of their time leaning over to one side,
+            // with the tall dorsal fin helping to hold them up, and change sides
+            // every few minutes (Payne and others, 2016; Royer and others, 2020).
+            const float lean=(1-slow)*(.22f+.40f*s.seed)*std::clamp(2.4f*sinf(float(loopTime(now))*.061f+s.seed*39),-1.f,1.f);
+            s.list+=(lean-s.list)*step*.5f;
             s.steer(wish,step); s.move(step); s.animate(step);
             if(cleaning) {
                 // Present the gill cover to the cleaners, then level off.
@@ -1001,13 +1009,13 @@ public:
         std::sort(order.begin(),order.end(),[&](auto* a,auto* b) {return dot(a->p-b->p,cam.fwd)<0;});
         school.close=school.seen=0;
         for(auto* s:order) {
-            if(s->species!=Hammer) {kit.add(s->species,s->instance(ahead)); continue;}
+            if(s->species!=Hammer || kit.scanned(Hammer)) {kit.add(s->species,s->instance(ahead)); continue;}
             if(!cam.sees(s->p,s->size*.7f)) continue;
             school.instances.push_back(s->instance(ahead));
             ++school.seen;
             if(dot(s->p-cam.pos,cam.fwd)<13) school.close=school.seen;
         }
-        for(auto& s:current.sharks) if(!cam.sees(s.p,s.size*.7f)) school.instances.push_back(s.instance(ahead));
+        if(!kit.scanned(Hammer)) for(auto& s:current.sharks) if(!cam.sees(s.p,s.size*.7f)) school.instances.push_back(s.instance(ahead));
         kit.upload();
         school.upload();
 

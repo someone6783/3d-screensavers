@@ -275,6 +275,12 @@ void paintFin(inout Skin k,int fin,vec3 lp,vec4 d,float seed) {
 void eyePaint(inout Skin k,float r) {}
 )glsl";
 
+SCAN(tuskfin,"tuskfin")
+SCAN(rockfish,"rockfish")
+SCAN(girella,"girella")
+SCAN(giant_bass,"giant-bass")
+SCAN(jack_mackerel,"jack-mackerel")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(7);
     {
@@ -290,7 +296,7 @@ inline std::vector<Spec> species() {
         s.pectoral={.26f,-.02f,.13f,.05f,.5f,.25f};
         s.pelvic={.27f,0,.10f,.03f,.3f,.5f};
         s.eyeS=.09f; s.eyeY=.06f; s.eyeR=.034f; s.iris={.85f,.45f,.15f}; s.pupil=.62f;
-        s.waves=.8f; s.stiffness=2.4f; s.pivot=.36f; s.amplitude=.8f;
+        s.waves=.9f; s.stiffness=2.4f; s.pivot=.36f; s.amplitude=.8f;
     }
     {
         Spec& s=out[1]; // California sheephead
@@ -304,7 +310,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.25f,-.01f,.11f,.04f,.55f,.2f};
         s.pelvic={.27f,0,.07f,.02f,.3f,.5f};
         s.eyeS=.09f; s.eyeY=.07f; s.eyeR=.025f; s.iris={.8f,.15f,.1f}; s.pupil=.6f;
-        s.waves=.75f; s.stiffness=2.8f; s.pivot=.38f; s.amplitude=.55f;
+        s.waves=.9f; s.stiffness=2.8f; s.pivot=.38f; s.amplitude=.7f;
+        s.scan=scan_tuskfin; s.look.live(1.4f,1.5f);
     }
     {
         Spec& s=out[2]; // Kelp bass
@@ -319,7 +326,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.22f,-.015f,.12f,.04f,.5f,.25f};
         s.pelvic={.24f,0,.09f,.025f,.3f,.5f};
         s.eyeS=.085f; s.eyeY=.04f; s.eyeR=.028f; s.iris={.8f,.7f,.3f}; s.pupil=.6f;
-        s.waves=.85f; s.stiffness=2.5f; s.pivot=.37f;
+        s.waves=.95f; s.stiffness=2.5f; s.pivot=.37f;
+        s.scan=scan_rockfish; s.look=ScanLook::matt(); s.look.live(1.4f,1.4f);
     }
     {
         Spec& s=out[3]; // Señorita
@@ -347,7 +355,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.25f,-.02f,.13f,.04f,.5f,.25f};
         s.pelvic={.26f,0,.09f,.025f,.3f,.5f};
         s.eyeS=.09f; s.eyeY=.045f; s.eyeR=.032f; s.iris={.25f,.28f,.3f};
-        s.waves=.9f; s.stiffness=2.4f; s.pivot=.37f;
+        s.waves=.95f; s.stiffness=2.4f; s.pivot=.37f;
+        s.scan=scan_girella; s.look.live(1.4f,1.3f);
         s.rings=22; s.sides=14; s.detail=0;
     }
     {
@@ -363,7 +372,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.23f,-.02f,.13f,.045f,.5f,.25f};
         s.pelvic={.24f,0,.09f,.03f,.3f,.5f};
         s.eyeS=.08f; s.eyeY=.05f; s.eyeR=.02f; s.iris={.55f,.45f,.3f};
-        s.waves=.8f; s.stiffness=2.6f; s.pivot=.37f; s.amplitude=.7f;
+        s.waves=.9f; s.stiffness=2.6f; s.pivot=.37f; s.amplitude=.8f; s.breath=.009f;
+        s.scan=scan_giant_bass; s.look=ScanLook::matt(); s.look.live(1.4f,1.3f);
         s.rings=48; s.sides=30;
     }
     {
@@ -378,7 +388,8 @@ inline std::vector<Spec> species() {
         s.caudal={.32f,.2f,.75f,1.f,.05f};
         s.pectoral={.18f,-.02f,.10f,.02f,.5f,.25f};
         s.eyeS=.07f; s.eyeY=.015f; s.eyeR=.03f; s.iris={.7f,.7f,.65f};
-        s.waves=.9f; s.stiffness=2.8f; s.pivot=.38f;
+        s.waves=1.f; s.stiffness=2.8f; s.pivot=.38f;
+        s.scan=scan_jack_mackerel; s.look=ScanLook::silvery(); s.look.live(1.6f,1.4f);
         s.rings=16; s.sides=10; s.detail=0;
     }
     return out;
@@ -796,9 +807,9 @@ public:
         };
         const float crowd=std::clamp(wide/6.f,.6f,2.f);
         auto some=[&](int n) {return std::max(1,int(n*crowd+.5f));};
-        Gait picker; picker.coast=.75f; picker.row=1.2f; picker.idle=.25f; picker.supple=1.2f;
+        Gait picker; picker.coast=.75f; picker.row=1.2f; picker.idle=.25f; picker.supple=1.2f; picker.fly=1.6f;
         Gait cruiser; cruiser.coast=.5f; cruiser.lean=.4f;
-        Gait wrasse; wrasse.coast=.9f; wrasse.row=1.5f; wrasse.idle=.15f; wrasse.stride=.8f;
+        Gait wrasse; wrasse.coast=.9f; wrasse.row=1.5f; wrasse.idle=.15f; wrasse.stride=.8f; wrasse.fly=2.4f;
         Gait giant; giant.coast=.6f; giant.lean=.5f; giant.idle=.22f; giant.row=.6f; giant.stride=.6f;
         resident(5,1,2.f,.55f,.12f,giant,.45f,.55f,1.1f);
         resident(1,some(4),.6f,.42f,.55f,wrasse,.35f,.55f,1.f);
@@ -813,7 +824,7 @@ public:
                 s.v=V{1,0,rnd(-.2f,.2f)}*(shoal.speed*.8f);
                 s.fwd=unit(s.v);
                 s.maxTurn=2.8f; s.accel=shoal.speed*3; s.girth=species==4?.10f:.07f;
-                s.gait.coast=species==4?.85f:.45f; s.gait.lean=.25f;
+                s.gait.coast=species==4?.85f:.45f; s.gait.lean=.25f; s.gait.fly=species==4?1.5f:0;
                 shoal.fish.push_back(s);
             }
         };

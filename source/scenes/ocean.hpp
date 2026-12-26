@@ -123,6 +123,9 @@ void eyePaint(inout Skin k,float r) {
 }
 )glsl";
 
+SCAN(sardine,"sardine")
+SCAN(yellowfin,"yellowfin")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(3);
     {
@@ -137,7 +140,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.17f,-.035f,.07f,.02f,.7f,.35f};
         s.pelvic={.46f,0,.05f,.02f,.35f,.4f};
         s.eyeS=.072f; s.eyeY=.012f; s.eyeR=.025f; s.iris={.75f,.72f,.62f}; s.pupil=.6f;
-        s.waves=.95f; s.stiffness=2.6f; s.pivot=.38f;
+        s.waves=1.05f; s.stiffness=2.6f; s.pivot=.38f;
+        s.scan=scan_sardine; s.look={1.f,.75f,.24f,.3f,.35f}; s.look.live(1.4f,1.3f);
         s.rings=16; s.sides=10; s.detail=0;
     }
     {
@@ -154,7 +158,8 @@ inline std::vector<Spec> species() {
         s.pelvic={.27f,0,.065f,.02f,.3f,.4f};
         s.finlets=8;
         s.eyeS=.075f; s.eyeY=.032f; s.eyeR=.022f; s.iris={.2f,.22f,.25f}; s.pupil=.62f;
-        s.waves=.62f; s.stiffness=5.f; s.pivot=.40f; s.amplitude=.85f;
+        s.waves=.85f; s.stiffness=4.2f; s.pivot=.40f; s.amplitude=.9f; s.sway=.08f; s.breath=0;
+        s.scan=scan_yellowfin; s.look={1.f,.6f,.28f,.2f,.25f}; s.look.live(1.7f,1.5f);
         s.rings=44; s.sides=28;
     }
     {
@@ -170,7 +175,7 @@ inline std::vector<Spec> species() {
         s.pelvic={.19f,0,.20f,.012f,.12f,.9f};
         s.eyeS=.055f; s.eyeY=.02f; s.eyeR=.018f; s.iris={.25f,.26f,.30f}; s.pupil=.62f;
         s.bill=.24f;
-        s.waves=.72f; s.stiffness=3.4f; s.pivot=.40f; s.amplitude=.9f;
+        s.waves=.86f; s.stiffness=3.4f; s.pivot=.40f; s.amplitude=.9f; s.sway=.08f; s.breath=0;
         s.rings=48; s.sides=26;
     }
     return out;

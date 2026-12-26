@@ -435,6 +435,11 @@ void eyePaint(inout Skin k,float r) {}
 
 enum Kind { Scad, OldWife, BlueDevil, Leatherjacket, Groper, Salmon };
 
+SCAN(jack_mackerel,"jack-mackerel")
+SCAN(boarfish,"boarfish")
+SCAN(parrotfish,"parrotfish")
+SCAN(kingfish,"kingfish")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(6);
     Spec& a=out[Scad];
@@ -444,6 +449,7 @@ inline std::vector<Spec> species() {
     a.dorsal={.27f,.42f,.020f,.095f,.012f,.35f,.45f,.95f}; a.dorsal2={.45f,.73f,.075f,.080f,.022f,.08f,.65f,1.05f};
     a.anal={.47f,.73f,.070f,.075f,.022f,.08f,.65f,1.05f}; a.pectoral={.225f,-.018f,.20f,.030f,.36f,.28f};
     a.caudal={.29f,.20f,.62f,1.1f,0}; a.stiffness=2.9f; a.detail=0; a.rings=18; a.sides=11;
+    a.waves=1.f; a.scan=scan_jack_mackerel; a.look=ScanLook::silvery(); a.look.live(1.5f,1.4f);
     Spec& w=out[OldWife];
     w.body={{0,-.022f,-.052f,.011f},{.08f,.040f,-.086f,.033f},{.19f,.185f,-.150f,.058f},{.35f,.262f,-.205f,.067f},
             {.52f,.212f,-.182f,.052f},{.68f,.090f,-.088f,.028f},{.80f,.046f,-.046f,.016f}};
@@ -452,6 +458,7 @@ inline std::vector<Spec> species() {
     w.anal={.49f,.70f,.06f,.270f,.036f,.22f,.58f,1.15f,.38f};
     w.pectoral={.255f,-.030f,.17f,.036f,.50f,.28f}; w.pelvic={.30f,0,.24f,.040f,.22f,.58f};
     w.caudal={.27f,.19f,.32f,1.25f,0}; w.stiffness=3.f; w.amplitude=.75f; w.rings=34; w.sides=20;
+    w.scan=scan_boarfish; w.look.live(1.3f,1.3f);
     Spec& b=out[BlueDevil];
     b.body={{0,.010f,-.030f,.018f},{.07f,.070f,-.080f,.050f},{.20f,.130f,-.130f,.078f},{.42f,.148f,-.148f,.078f},
             {.62f,.108f,-.108f,.052f},{.74f,.066f,-.066f,.030f},{.80f,.060f,-.060f,.020f}};
@@ -472,7 +479,7 @@ inline std::vector<Spec> species() {
     g.eyeS=.150f; g.eyeY=.052f; g.eyeR=.016f; g.iris={1.f,.50f,.12f}; g.bodyEnd=.81f; g.round=2.3f;
     g.dorsal={.27f,.77f,.040f,.066f,.056f,.7f,.35f,.80f}; g.anal={.50f,.77f,.040f,.064f,.050f,.6f,.45f,.85f};
     g.pectoral={.245f,-.030f,.15f,.052f,.62f,.10f}; g.pelvic={.29f,0,.09f,.030f,.25f,.45f};
-    g.caudal={.22f,.16f,-.06f,1.8f,0}; g.waves=.8f; g.amplitude=.72f;
+    g.caudal={.22f,.16f,-.06f,1.8f,0}; g.waves=.92f; g.amplitude=.75f; g.scan=scan_parrotfish; g.look.size=.72f; g.look.live(2.1f,1.5f,{.75f,.92f,1.5f});
     Spec& s=out[Salmon];
     s.body={{0,.004f,-.022f,.014f},{.09f,.056f,-.062f,.044f},{.26f,.104f,-.104f,.066f},{.48f,.100f,-.096f,.057f},
             {.68f,.048f,-.048f,.027f},{.80f,.028f,-.028f,.014f}};
@@ -480,6 +487,7 @@ inline std::vector<Spec> species() {
     s.dorsal={.28f,.44f,.030f,.085f,.040f,.35f,.45f,.85f}; s.dorsal2={.45f,.73f,.050f,.052f,.022f,.1f,.55f,.95f};
     s.anal={.54f,.73f,.060f,.066f,.022f,.12f,.55f,1.f}; s.pectoral={.225f,-.018f,.13f,.030f,.42f,.24f};
     s.pelvic={.32f,0,.085f,.024f,.28f,.42f}; s.caudal={.34f,.23f,.60f,1.08f,0}; s.stiffness=2.8f; s.amplitude=.95f;
+    s.waves=1.f; s.sway=.12f; s.scan=scan_kingfish; s.look=ScanLook::silvery(); s.look.live(1.5f,1.3f);
     return out;
 }
 
@@ -1002,7 +1010,7 @@ struct Pier {
         };
         Gait tall; tall.coast=.55f; tall.row=1.2f; tall.idle=.3f; tall.lean=.4f; tall.supple=.6f; tall.fold=.15f;
         Gait hover; hover.coast=.3f; hover.row=1.6f; hover.idle=.25f; hover.supple=.8f; hover.fold=.1f;
-        Gait giant; giant.coast=.5f; giant.lean=.35f; giant.idle=.22f; giant.row=1.3f; giant.stride=.75f;
+        Gait giant; giant.coast=.5f; giant.lean=.35f; giant.idle=.22f; giant.row=1.3f; giant.stride=.75f; giant.fly=1.8f;
         {auto& e=resident(Groper,1.42f,.40f,.8f,.14f,giant); e.pause=.35f; e.gap=.42f; e.low=.1f; e.high=.7f; e.loop=.7f;}
         for(int i=0;i<some(7);++i) {auto& e=resident(OldWife,.56f,.33f,1.7f,.14f,tall); e.pause=.4f; e.gap=.75f; e.low=.3f; e.high=1.f;}
         for(int i=0;i<some(2);++i) {auto& e=resident(BlueDevil,.70f,.26f,1.5f,.14f,hover); e.pause=.65f; e.gap=.55f; e.low=.0f; e.high=.6f; e.loop=.7f;}

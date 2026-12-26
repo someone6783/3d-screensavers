@@ -4,6 +4,7 @@
 // +Z to the right. The body coordinate s runs from the snout (0) to the
 // tip of the tail (1). Skin pigment is painted per species in GLSL.
 #include "engine.hpp"
+#include "scans.hpp"
 
 struct Fin {
     float s0=0,s1=0;          // base, along the body
@@ -33,9 +34,14 @@ struct Spec {
     int finlets=0;
     float bill=0,lure=0;
     int teeth=0; float toothLength=.04f, mouth=.3f;
-    float waves=.85f,stiffness=2.4f,pivot=.36f,amplitude=1;
+    float waves=.95f,stiffness=2.4f,pivot=.36f,amplitude=1;
     int rings=40,sides=24;
     int detail=1; // 0 for large schools of small fish
+    float sway=.18f;      // how far the head swings, against the tail
+    float gill=0;         // where the gill covers end; 0 for just ahead of the pectorals
+    float breath=.006f;   // how far they lift with each breath
+    const unsigned char* scan=nullptr; // a model from photographs, for the finer settings
+    ScanLook look{};
 };
 
 struct FishVertex {
@@ -176,7 +182,7 @@ struct FishBuilder: Mesh<FishVertex> {
                 float v=j/float(cols);
                 V p=mix(base,tip,v);
                 p.y+=(tip.y-base.y)*.12f*v*(1-v)*2;
-                add(p,{0,0,1},(th+1)*.5f,v,TailFin,v);
+                add(p,{0,0,1},(th+1)*.5f,v,TailFin,v,{0,p.y-mid,0});
             }
         }
     }
@@ -322,8 +328,9 @@ layout(location=4) in vec4 iPos;
 layout(location=5) in vec4 iFwd;
 layout(location=6) in vec4 iUp;
 layout(location=7) in vec4 iMisc;
-layout(location=8) in vec4 iGait; // bend of the tail, pectorals spread, fins folded, rowing
-uniform vec4 swim; // waves per length, stiffness, pivot, amplitude
+layout(location=8) in vec4 iGait; // bend of the tail, pectorals spread, fins folded, rowing (below 0: flying)
+uniform vec4 swim;  // waves per length, stiffness, pivot, amplitude
+uniform vec3 style; // sway of the head, end of the gill covers, breath
 out vec3 vWorld,vNormal,vLocal;
 out vec4 vData;
 flat out int vMat;
@@ -333,20 +340,37 @@ void main() {
     vec3 p=aPos,n=aNormal;
     int mat=int(aData.z+.5);
     float phase=iFwd.w, amp=iUp.w*swim.w, turn=iMisc.x, flex=aData.w;
-    float s=clamp(swim.z-p.x,-.2,1.15);
+    float s=clamp(swim.z-p.x,-.2,1.15), scull=abs(iGait.w), fly=iGait.w<0.?1.:0.;
     if(mat==5) {
         // Pectorals turn about their roots: laid back at speed, spread to
         // brake, and rowing with a feathered stroke when the fish hangs still.
-        float side=n.z<0.?-1.:1.;
-        float a=1.05*iGait.y-.22*iGait.z+iGait.w*.6*sin(iMisc.z-1.3*aData.x+.35*side);
+        float side=p.z<0.?-1.:1.;
+#ifdef SCAN
+        float chord=clamp(.5-aRay.y/(length(aRay)+.02),0.,1.);
+#else
+        float chord=aData.x;
+#endif
+        // Slow swimmers row back and forth. Wrasses and their like fly instead:
+        // the fins stand out and beat up and down, twisting as they go.
+        float beat=iMisc.z-1.3*chord, row=scull*(1.-.75*fly);
+        float a=1.05*iGait.y-.22*iGait.z+row*.6*sin(beat+.35*side)+fly*min(scull,1.)*(.75+.22*cos(beat));
+#ifdef SCAN
+        a*=smoothstep(0.,.3,flex); // the root of the fin is part of the skin
+#endif
         vec2 q=vec2(-aRay.x,aRay.z*side);
         float back=atan(q.y,max(q.x,1e-5));
         a=max(a,.10-back);
         float ca=cos(a), sa=sin(a);
         vec2 r=vec2(q.x*ca-q.y*sa,q.x*sa+q.y*ca);
-        vec3 ray=vec3(-r.x,aRay.y*(1.-.35*iGait.z)+length(q)*.22*iGait.w*cos(iMisc.z-1.3*aData.x),r.y*side);
-        p+=ray-aRay;
+        vec3 ray=vec3(-r.x,aRay.y*(1.-.35*iGait.z)+length(q)*.22*row*cos(beat),r.y*side);
         n=vec3(n.x*ca-n.z*sa*side,n.y,n.z*ca+n.x*sa*side);
+        // The tips lag behind the roots. The stroke leans forward by about 20
+        // degrees: down and forward, then up and back.
+        float lift=fly*scull*1.05*sin(iMisc.z-.8*flex-.5*chord)*smoothstep(0.,.35,flex);
+        float cl=cos(lift), sl=sin(lift);
+        ray=vec3(ray.x-.34*abs(ray.z)*sl,ray.y*cl+abs(ray.z)*sl,(abs(ray.z)*cl-ray.y*sl)*side);
+        n=vec3(n.x,n.y*cl+n.z*side*sl,(n.z*side*cl-n.y*sl)*side);
+        p+=ray-aRay;
     } else if(mat==6) {
         p.z+=sign(p.z)*flex*(.012*(1.+sin(iMisc.z*.7))+.05*iGait.y);
         p.y-=aRay.y*(.45*iGait.z-.2*iGait.y);
@@ -358,28 +382,47 @@ void main() {
             p.x-=abs(aRay.y)*.4*f;
         }
         p.z+=flex*flex*(.016*amp*sin(phase-6.*s-1.3)-.012*clamp(turn,-1.5,1.5));
+        // Hanging still, a ripple runs back along the soft fins.
+        if(mat!=4) p.z+=flex*flex*.011*scull*(1.-.6*iGait.z)*sin(2.*iMisc.z-22.*s);
     } else if(mat==10 || mat==11) {
         p.x+=flex*.012*sin(TIME*1.7+iMisc.y*6.);
         p.y+=flex*.008*sin(TIME*2.3+iMisc.y*9.);
+    } else if(mat==0) {
+        // Breathing: the gill covers lift, and shut again as water leaves.
+        // Quick swimmers let the water run through instead.
+        float g=(s-style.y)*18.;
+        g=g>0.?exp(-g*g*6.):exp(-g*g*.7);
+        float air=.5+.5*sin(TIME*rate(6.4/(1.+.35*iPos.w)+1.8*fract(iMisc.y*7.3))+iMisc.y*40.);
+        p.z+=sign(p.z)*style.z*g*air*air*abs(n.z)*(1.-.7*clamp(iUp.w,0.,1.));
     }
     // Travelling wave plus the arc of a turn, which starts at the head and
     // runs back to the tail as the fish follows it. Each section is rotated
     // to remain perpendicular to the bent spine.
+    // Filmed fish of 44 species (Di Santo and others, 2021) swing their tails by
+    // a fifth of their length however fast they go, move least about a quarter
+    // of the way back, and swing their heads a little to balance the tail.
     float k=6.2831853*swim.x;
-    float ss=max(s,0.);
-    float env=.03+.97*pow(ss,swim.y);
-    float denv=.97*swim.y*pow(max(ss,1e-3),swim.y-1.);
-    float A=.085*amp;
+    float ss=max(s,0.), ahead=max(1.-s,0.);
+    float env=.07+style.x*ahead*ahead*ahead*ahead+.93*pow(ss,swim.y);
+    float denv=.93*swim.y*pow(max(ss,1e-3),swim.y-1.)-4.*style.x*ahead*ahead*ahead;
+    float A=.095*amp;
     float w=phase-k*s;
     float bend=A*env*sin(w);
     float slope=A*(denv*sin(w)-env*k*cos(w));
+    if(mat==4) {
+        // The water holds the tail fin back, most of all its middle.
+        float edge=clamp(aRay.y*7.,-1.,1.), lag=.03*amp*flex*flex*(1.-.55*edge*edge);
+        bend-=lag*cos(w);
+    }
+    // The arc of a turn. Exact enough for the tight curl of an escape: the
+    // spine keeps its length instead of being pulled sideways.
     float r=s-swim.z;
     float k1=iGait.x-turn, k0=turn+k1*swim.z;
-    bend+=r*r*(.5*k0+k1*r/6.);
-    slope+=r*(k0+.5*k1*r);
-    float fx=-slope;
-    float c=inversesqrt(1.+fx*fx), sn=fx*c;
-    vec3 q=vec3(p.x-sn*p.z,p.y,bend+c*p.z);
+    float arc=r*(k0+.5*k1*r);
+    bend+=r*r*(.5*k0+k1*r/6.)-r*r*r*r*k0*k0*(k0/24.+k1*r/20.);
+    float drawn=r*r*r*k0*(k0/6.+k1*r/8.)+k1*k1*r*r*r*r*r/40.;
+    float c=cos(slope+arc), sn=-sin(slope+arc);
+    vec3 q=vec3(p.x+drawn-sn*p.z,p.y,bend+c*p.z);
     vec3 m=vec3(c*n.x-sn*n.z,n.y,sn*n.x+c*n.z);
     vec3 fwd=iFwd.xyz, up=iUp.xyz, right=cross(fwd,up);
     vWorld=iPos.xyz+(fwd*q.x+up*q.y+right*q.z)*iPos.w;
@@ -404,7 +447,12 @@ flat in int vMat;
 flat in vec4 vMisc;
 flat in vec3 vFwd,vUp;
 uniform int species;
-uniform vec4 eyeInfo;
+uniform vec4 eyeInfo; // colour and pupil; in a scan its place, radius and how vivid the skin is
+#ifdef SCAN
+uniform sampler2D skinTex;
+uniform vec4 scanSkin; // brightness, silver, roughness, light through the fins
+uniform vec4 scanTint; // colour, sheen
+#endif
 struct Skin {
     vec3 albedo;
     float silver; // mirror-like guanine reflectance
@@ -462,7 +510,9 @@ vec4 scalePattern(vec2 q) {
     }
     return r;
 }
-#ifdef SHADOW_PASS
+#if defined(SHADOW_PASS) && defined(SCAN)
+void main() {}
+#elif defined(SHADOW_PASS)
 void main() {
     bool membrane=(vMat>=1 && vMat<=7) || vMat==13;
     if(membrane) {
@@ -475,11 +525,53 @@ void main() {
 out vec4 fragColor;
 void main() {
     Skin k=Skin(vec3(.5),0.,.42,0.,vec3(0),0.,1.,0.);
-    vec3 n=normalize(vNormal);
     vec3 v=normalize(camPos.xyz-vWorld);
+#ifdef SCAN
+    // Where the two faces of a fin meet at its edge, their normals cancel out.
+    float whole=length(vNormal);
+    vec3 n=whole>.05?vNormal/whole:v;
+#else
+    vec3 n=normalize(vNormal);
+#endif
     int m=vMat;
     float seed=vMisc.y;
     bool membrane=(m>=1 && m<=7) || m==13;
+#ifdef SCAN
+    {
+        vec3 photo=texture(skinTex,vData.xy).rgb;
+        k.albedo=pow(photo,vec3(2.2));
+        k.albedo=max(mix(vec3(dot(k.albedo,vec3(.3,.55,.15))),k.albedo,eyeInfo.w),0.)*scanSkin.x*scanTint.rgb;
+        float most=max(photo.r,max(photo.g,photo.b)), least=min(photo.r,min(photo.g,photo.b));
+        float pale=smoothstep(.22,.8,most)*(1.-.75*(most-least)/max(most,.05));
+        k.rough=scanSkin.z;
+        float eye=length(vLocal.xy-eyeInfo.xy)/max(eyeInfo.z,1e-4);
+        if(membrane) {
+            k.trans=scanSkin.w*smoothstep(.0,.35,vData.w);
+            k.rough=.5;
+        } else if(eye<1.) {
+            // A wet, rounded cornea over the photographed iris.
+            float dome=smoothstep(1.,.75,eye);
+            k.rough=mix(k.rough,.06,dome); k.silver=.05;
+            vec2 o=(vLocal.xy-eyeInfo.xy)/eyeInfo.z;
+            n=normalize(n+(vFwd*o.x+vUp*o.y)*.55*dome);
+        } else {
+            k.silver=scanSkin.y*pale;
+            k.irid=scanTint.w;
+        }
+        // Scales and folds in the photograph stand out a little from the skin.
+        float lum=dot(photo,vec3(.33)), hx=dFdx(lum), hy=dFdy(lum);
+        vec3 dx=dFdx(vWorld), dy=dFdy(vWorld);
+        float size=length(fwidth(vData.xy))*float(textureSize(skinTex,0).x);
+        float relief=eye<1.?0.:(membrane?.35:.8)*smoothstep(3.,.6,size);
+        vec3 r1=cross(dy,n), r2=cross(n,dx);
+        float det=dot(dx,r1), facing=dot(n,v);
+        vec3 grad=sign(det)*(hx*r1+hy*r2)/max(abs(det),1e-12)*length(dx);
+        n=normalize(n-clamp(grad,-1.,1.)*relief*.6*smoothstep(.1,.5,facing));
+        // Never lit as if seen from behind, which sparkles along the outline.
+        facing=dot(n,v);
+        if(facing<.08) n=normalize(n+v*(.08-facing));
+    }
+#else
     if(m==8) {
         // Eye: dark pupil, coloured iris and a glossy cornea.
         float r=vData.x/.62;
@@ -498,7 +590,14 @@ void main() {
         if(dot(n,v)<0.) n=-n;
     } else {
         paintBody(k,vLocal,vData,seed);
+#if QUALITY>1
+        // No skin is one even colour: blotches, and grain along the flank.
+        float blotch=fbm3(vec3(vLocal.xy*vec2(9.,14.),seed*11.)), grain=fbm3(vec3(vLocal.xy*vec2(38.,70.),seed*5.));
+        k.albedo*=(.74+.52*blotch)*(.80+.40*grain);
+        k.rough+=.10*(grain-.5);
+#endif
     }
+#endif
     if(k.scale>0.) {
         vec2 q=vLocal.xy/k.scale;
         float fade=1.-smoothstep(.10,.28,length(fwidth(q)));
@@ -507,6 +606,9 @@ void main() {
             n=normalize(n+(vFwd*sc.y+vUp*sc.z)*.22*fade);
             k.albedo*=mix(1.,.9+.14*sc.x,fade);
             k.silver*=mix(1.,.86+.26*sc.w,fade);
+#if QUALITY>1
+            k.albedo*=1.+fade*.34*(sc.w-.5);
+#endif
         }
     }
     vec3 L=normalize(sunDir.xyz);
@@ -515,7 +617,7 @@ void main() {
     vec3 sun=sunLight(vWorld)*sh;
     vec3 amb=ambientLight(n,vWorld);
     vec3 xl=extraLight(vWorld,n);
-    float nv=max(dot(n,v),.001);
+    float nv=clamp(dot(n,v),.001,1.);
     vec3 col=k.albedo*((sun*max(ndl,0.)+amb+xl)*(1.-.55*k.silver));
     col+=k.albedo*k.trans*(sun*max(-ndl,0.)*.9+amb*.2+xl*.4);
     vec3 h=normalize(L+v);
@@ -523,7 +625,11 @@ void main() {
     float a=k.rough*k.rough, a2=a*a;
     float D=min(a2/(PI*pow(nh*nh*(a2-1.)+1.,2.)),60.);
     float F0=mix(.03,.88,k.silver);
+#ifdef SCAN
+    float fr=F0+max(1.-k.rough-F0,0.)*pow(1.-nv,5.);
+#else
     float fr=F0+(1.-F0)*pow(1.-nv,5.);
+#endif
     vec3 film=mix(vec3(1.),thinFilm(nv*.8+seed*.3+vLocal.y*1.5),k.irid);
     vec3 metal=mix(vec3(1.),.35+.65*k.albedo/max(.05,max(k.albedo.r,max(k.albedo.g,k.albedo.b))),.35*k.silver);
     col+=sun*D*fr*max(ndl,0.)*.3*film;
@@ -541,27 +647,77 @@ void main() {
 
 struct FishKit {
     std::vector<Spec> specs;
-    std::vector<FishBuilder::Parts> parts,simple;
+    std::vector<FishBuilder::Parts> parts,near,simple,tiny; // from close to, a little way off, far away and barely there
     float fine=48; // fish at least this many pixels long are drawn in full detail
     GLuint vao=0,inst=0;
-    Shader main,shadow;
+    Shader main,shadow,scanMain,scanShadow;
 private:
-    // Per species: close fish, then distant ones, then those out of view, which
+    // Per species, one list for each of those, then the fish out of view, which
     // still cast shadows.
-    struct Range {int first=0,close=0,visible=0,all=0;};
-    std::vector<std::array<std::vector<FishInstance>,3>> lists;
+    static constexpr int hidden=4;
+    struct Range {int first=0,count[hidden+1]{},all=0;};
+    std::vector<std::array<std::vector<FishInstance>,hidden+1>> lists;
     std::vector<Range> ranges;
     std::vector<FishInstance> packed;
-    struct Uniforms {GLint swim=-1,species=-1,eye=-1;} uMain,uShadow;
+    struct Uniforms {GLint swim=-1,species=-1,eye=-1,style=-1,skin=-1,tint=-1;} uMain,uShadow,uScan,uScanShadow;
+    std::vector<GLuint> skins,sides;
+    std::vector<std::array<float,3>> eyes;
+    std::vector<float> gills;
     Camera view;
     float pixels=1; // per unit of size over distance
     size_t room=0;
+    static constexpr int skinUnit=12;
+    static Batch append(FishBuilder& b,const ScanFile::Level& l,float pivot,int shown) {
+        const unsigned base=unsigned(b.vertices.size());
+        const int start=int(b.indices.size());
+        const float k=1/16384.f;
+        for(uint32_t i=0;i<l.points;++i) {
+            auto& v=l.vertices[i];
+            FishVertex f;
+            f.p={pivot-v.p[0]*k,v.p[1]*k,v.p[2]*k};
+            f.n=unit({-v.n[0]/127.f,v.n[1]/127.f,v.n[2]/127.f});
+            f.u=v.uv[0]/65535.f; f.v=v.uv[1]/65535.f;
+            f.mat=v.part; f.flex=v.flex/255.f;
+            f.ray={-v.ray[0]*k,v.ray[1]*k,v.ray[2]*k};
+            b.vertices.push_back(f);
+        }
+        for(int i=0;i+2<shown;i+=3)
+            b.indices.insert(b.indices.end(),{base+l.indices[i],base+l.indices[i+2],base+l.indices[i+1]});
+        return {start,int(b.indices.size())-start};
+    }
 public:
+    // Whether a species is drawn from photographs rather than by hand.
+    bool scanned(int i) const {return skins[i]!=0;}
     void init(const std::vector<Spec>& s,const char* env,const char* paint) {
         specs=s;
         FishBuilder b;
         for(auto& sp:specs) parts.push_back(b.build(sp));
+        near=parts;
         for(auto& sp:specs) simple.push_back(b.build(sp,true));
+        tiny=simple;
+        skins.assign(specs.size(),0);
+        sides=skins;
+        eyes.resize(specs.size());
+        gills.resize(specs.size());
+        bool any=false;
+        for(size_t i=0;i<specs.size();++i) {
+            auto& sp=specs[i];
+            gills[i]=sp.gill>0?sp.gill:sp.pectoral.on()?sp.pectoral.s-.015f:.2f;
+            if(!sp.scan || !detail().scans) continue;
+            any=true;
+            ScanFile file(sp.scan);
+            std::vector<FishBuilder::Parts>* to[ScanFile::levels]={&parts,&near,&simple,&tiny};
+            for(int k=0;k<ScanFile::levels;++k) (*to[k])[i]={append(b,file.level[k],sp.pivot,int(file.level[k].corners)),{0,0}};
+            skins[i]=file.texture(skinUnit,file.texels,file.size);
+            sides[i]=file.texture(skinUnit,file.side,file.sideSize);
+            eyes[i]={sp.pivot-file.eye[0],file.eye[1],file.eye[2]};
+            // The gill covers end where the pectorals begin.
+            float root=0,n=0;
+            for(uint32_t v=0;v<file.level[0].points;++v)
+                if(auto& q=file.level[0].vertices[v]; q.part==Pectoral && q.flex<40) {root+=q.p[0]/16384.f; ++n;}
+            if(n>0) gills[i]=root/n-.015f;
+        }
+        fine*=detail().nearer;
         vao=b.upload();
         glGenBuffers(1,&inst);
         glBindBuffer(GL_ARRAY_BUFFER,inst);
@@ -574,10 +730,36 @@ public:
         ranges.resize(specs.size());
         std::string fs=fishFS;
         fs.replace(fs.find("PAINT_CODE"),10,paint);
-        main.build(env,"",fishVS,fs.c_str(),"fish");
-        shadow.build(env,"#define SHADOW_PASS",fishVS,fs.c_str(),"fish shadow");
-        for(auto* p:{&main,&shadow})
-            (p==&main?uMain:uShadow)=Uniforms{p->loc("swim"),p->loc("species"),p->loc("eyeInfo")};
+        auto build=[&](Shader& p,Uniforms& u,const char* defines,const char* label) {
+            p.build(env,defines,fishVS,fs.c_str(),label);
+            u={p.loc("swim"),p.loc("species"),p.loc("eyeInfo"),p.loc("style"),p.loc("scanSkin"),p.loc("scanTint")};
+            if(GLint l=p.loc("skinTex"); l>=0) glUniform1i(l,skinUnit);
+        };
+        build(main,uMain,"","fish");
+        build(shadow,uShadow,"#define SHADOW_PASS","fish shadow");
+        if(any) {
+            build(scanMain,uScan,"#define SCAN","scanned fish");
+            build(scanShadow,uScanShadow,"#define SCAN\n#define SHADOW_PASS","scanned fish shadow");
+        }
+    }
+    // Makes ready to draw one species with its own program. Scenes that add
+    // barbels or plumes to a fish draw them after this.
+    void use(int i,bool shadowPass) const {
+        auto& s=specs[i];
+        const bool scan=scanned(i);
+        auto& u=scan?(shadowPass?uScanShadow:uScan):(shadowPass?uShadow:uMain);
+        (scan?(shadowPass?scanShadow:scanMain):(shadowPass?shadow:main)).use();
+        glUniform4f(u.swim,s.waves,s.stiffness,s.pivot,s.amplitude);
+        glUniform3f(u.style,s.sway,gills[i],s.breath);
+        glUniform1i(u.species,i);
+        if(scan) {
+            glUniform4f(u.eye,eyes[i][0],eyes[i][1],eyes[i][2],s.look.vivid);
+            if(shadowPass) return;
+            glUniform4f(u.skin,s.look.gain,s.look.silver,s.look.rough,s.look.clear);
+            glUniform4f(u.tint,s.look.tint.x,s.look.tint.y,s.look.tint.z,s.look.irid);
+            glActiveTexture(GL_TEXTURE0+skinUnit);
+            glBindTexture(GL_TEXTURE_2D,skins[i]);
+        } else glUniform4f(u.eye,s.iris.x,s.iris.y,s.iris.z,s.pupil);
     }
     // Start a frame seen by this camera at a height in pixels.
     void begin(const Camera& c,int height) {
@@ -585,13 +767,20 @@ public:
         view=c;
         pixels=height/(2*tanf(c.fovy*.5f));
     }
-    void add(int species,const FishInstance& f) {
+    void add(int species,FishInstance f) {
+        if(scanned(species)) f.size*=specs[species].look.size;
         V p={f.px,f.py,f.pz};
         float size=f.size*(1+specs[species].bill);
-        int k=2;
+        int k=hidden;
         if(view.sees(p,size*.75f)) {
-            float d=std::max(.05f,dot(p-view.pos,view.fwd));
-            k=f.size*pixels/d<fine?1:0;
+            float d=std::max(.05f,dot(p-view.pos,view.fwd)), seen=f.size*pixels/d;
+            // A scan's triangles are small. Until one covers a few pixels, a
+            // simpler model looks the same and is drawn several times faster.
+            if(scanned(species)) k=seen<fine*1.2f?3:seen<fine*2.9f?2:seen<fine*8?1:0;
+            else k=seen<fine?2:seen<fine*4?1:0;
+#ifdef REEF_TEST
+            if(const char* e=getenv("LOD")) k=std::max(k,atoi(e)); // never better than this
+#endif
         }
         lists[species][k].push_back(f);
     }
@@ -599,8 +788,10 @@ public:
         packed.clear();
         for(size_t i=0;i<lists.size();++i) {
             auto& l=lists[i];
-            ranges[i]={int(packed.size()),int(l[0].size()),int(l[0].size()+l[1].size()),
-                       int(l[0].size()+l[1].size()+l[2].size())};
+            Range& r=ranges[i];
+            r.first=int(packed.size());
+            r.all=0;
+            for(int k=0;k<=hidden;++k) r.all+=r.count[k]=int(l[k].size());
             for(auto& k:l) packed.insert(packed.end(),k.begin(),k.end());
         }
         glBindBuffer(GL_ARRAY_BUFFER,inst);
@@ -617,32 +808,37 @@ private:
         if(cull) glEnable(GL_CULL_FACE);
         mesh.body.draw(count);
         glDisable(GL_CULL_FACE);
-        mesh.fins.draw(count);
+        if(mesh.fins.count) mesh.fins.draw(count);
     }
 public:
     // The shadow pass draws every fish, coarsely. So does everyone=true, for
     // reflections, which show fish the camera doesn't.
     void draw(bool shadowPass,bool everyone=false) {
-        auto& program=shadowPass?shadow:main;
-        auto& u=shadowPass?uShadow:uMain;
-        program.use();
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,inst);
-        if(!shadowPass) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         for(size_t i=0;i<specs.size();++i) {
             const Range& r=ranges[i];
             if(!r.all) continue;
-            auto& s=specs[i];
-            glUniform4f(u.swim,s.waves,s.stiffness,s.pivot,s.amplitude);
-            glUniform1i(u.species,int(i));
-            glUniform4f(u.eye,s.iris.x,s.iris.y,s.iris.z,s.pupil);
-            if(shadowPass || everyone) some(simple[i],r.first,r.all,!shadowPass);
-            else {
-                some(parts[i],r.first,r.close,true);
-                some(simple[i],r.first+r.close,r.visible-r.close,true);
+            use(int(i),shadowPass);
+            // Nothing in a scan is see-through, so what lies behind it can be skipped.
+            const bool soft=!shadowPass && !scanned(int(i));
+            if(soft) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            auto fromAfar=[&] {if(scanned(int(i))) glBindTexture(GL_TEXTURE_2D,sides[i]);};
+            if(everyone && !shadowPass) fromAfar();
+            if(everyone) some(simple[i],r.first,r.all,!shadowPass);
+            else if(shadowPass) {
+                const int close=r.count[0]+r.count[1];
+                some(simple[i],r.first,close,false);
+                some(tiny[i],r.first+close,r.all-close,false);
+            } else {
+                const std::vector<FishBuilder::Parts>* from[hidden]={&parts,&near,&simple,&tiny};
+                for(int k=0,at=r.first;k<hidden;at+=r.count[k++]) {
+                    if(k==2) fromAfar();
+                    some((*from[k])[i],at,r.count[k],true);
+                }
             }
+            if(soft) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         }
-        glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         glBindVertexArray(0);
     }
 };
@@ -657,6 +853,7 @@ struct Gait {
     float furl=0;       // how far it stays folded at any speed
     float lean=.35f;    // how much it banks into a turn
     float supple=1;     // how much the body bends in a turn
+    float fly=0;        // body lengths a second it reaches by flying with its pectorals, tail still
 };
 
 // Kinematics shared by all scenes. A swimmer is steered by turning its
@@ -676,8 +873,10 @@ struct Swimmer {
     float girth=.13f;            // half its thickness, in body lengths
     V spin{};                    // angular velocity
     float trail=0,spread=0,fold=0,scull=0,brake=0,push=0;
+    float list=0;                // leans over to one side as it swims, as some sharks do
     bool gliding=false;
     float fear=0,calm=0;         // alarm, and a pause before it can be alarmed again
+    float bolt=-1,side=1;        // seconds into an escape, and which way it curls
     V way{1,0,0};                // World::guide: the detour it has chosen
     float detour=0,look=0;
     void steer(V desired,float dt) {
@@ -685,13 +884,17 @@ struct Swimmer {
         float speed=length(v);
         V cur=speed>1e-5f?v*(1/speed):fwd;
         V wish{};
-        const float quick=maxTurn*(1+2.5f*fear);
+        // An escape starts with the body curled into a C, which swings the head
+        // round at ten times the usual rate before the tail drives it away.
+        const bool curling=bolt>=0 && bolt<curlTime();
+        const float quick=curling?std::max(11.f,maxTurn*3.5f):maxTurn*(1+2.5f*fear);
         if(want>1e-5f) {
             V d=desired*(1/want);
             float angle=acosf(std::clamp(dot(cur,d),-1.f,1.f));
             V axis=cross(cur,d);
             if(length(axis)<1e-4f) axis=up;
-            if(angle>1e-4f) wish=unit(axis)*std::min(angle*4.5f,quick);
+            if(angle>1e-4f) wish=unit(axis)*std::min(angle*(curling?13.f:4.5f),quick);
+            if(bolt==0) side=fabsf(axis.y)>.05f?-std::copysign(1.f,axis.y):seed>.5f?1.f:-1.f;
         }
         spin=mix(spin,wish,1-expf(-dt*(5+2.2f*quick)));
         float rate=length(spin);
@@ -702,7 +905,7 @@ struct Swimmer {
             float k=sqrtf(1-lim*lim)/std::max(h,1e-4f);
             cur={cur.x*k,std::copysign(lim,cur.y),cur.z*k};
         }
-        const float was=speed, surge=accel*(1+5*fear);
+        const float was=speed, surge=curling?accel*.5f:accel*(1+7*fear);
         // Beat until a little too fast, then hold still and glide on.
         if(gait.coast>0 && want>size*.35f && fear<.2f) {
             if(gliding) gliding=speed>want*(1-.32f*gait.coast) && rate<maxTurn*.6f;
@@ -723,7 +926,14 @@ struct Swimmer {
         else if(calm<0 && fear<.1f) calm=2.5f; // then hard to startle for a while
         else if(calm>0) calm=std::max(0.f,calm-dt);
     }
-    void startle(float how) {if(calm<=0) fear=std::max(fear,how);}
+    void startle(float how) {
+        if(calm>0) return;
+        if(how>.45f && fear<.2f) bolt=0;
+        fear=std::max(fear,how);
+    }
+    // Large fish take longer to curl. Slower than life, where it lasts a few
+    // hundredths of a second: too short for the eye and for some screens.
+    float curlTime() const {return .07f+.09f*std::min(size,1.2f);}
     void move(float dt) {p=p+v*dt;}
     // Update the body frame and swimming rhythm from the velocity history.
     void animate(float dt) {
@@ -740,22 +950,39 @@ struct Swimmer {
         float curl=std::clamp(yaw/std::max(speed,size*.45f)*size*gait.supple,-1.9f,1.9f);
         turn+=(curl-turn)*(1-expf(-dt*9));
         trail+=(turn-trail)*(1-expf(-dt/std::clamp(.45f/std::max(rate,.05f),.10f,.55f)));
-        float bank=std::clamp(-yaw*gait.lean,-.7f,.7f);
+        if(bolt>=0) {
+            // Head and tail meet on one side, then the tail sweeps back across.
+            const float c=curlTime();
+            const bool first=bolt<c;
+            const float k=1-expf(-dt*3.6f/c), bend=std::min(1.f,.45f+.8f*fear)*side;
+            turn+=((first?2.4f:-.5f)*bend-turn)*k;
+            trail+=((first?3.1f:-2.1f)*bend-trail)*k;
+            bolt+=dt;
+            if(bolt>2.1f*c) bolt=-1;
+        }
+        float bank=std::clamp(-yaw*gait.lean,-.7f,.7f)+list;
         V level=unit(cross(right,fwd));
         V target=rotate(level,fwd,bank);
         up=unit(mix(up,target,1-expf(-dt*5)));
         up=unit(up-fwd*dot(up,fwd));
         // Tail beats follow the speed, one stride of water per beat.
         const float still=1-step01(.12f,.65f,rate), drive=sat(push*.6f);
-        float hz=std::min(6.f,std::max(gait.idle,rate/gait.stride)*beatScale*(1+.25f*drive));
-        float effort=gliding?.06f:.13f+.62f*step01(0,.95f,rate)+.25f*step01(1,4,rate)+.3f*drive;
+        // The beat sets the speed; how far the tail swings hardly changes.
+        float hz=std::min(7.f,std::max(gait.idle,rate/gait.stride)*beatScale*(1+.25f*drive));
+        float effort=gliding?.06f:.14f+.66f*step01(.04f,.55f,rate)+.15f*step01(1,4,rate)+.3f*drive;
+        // Wrasses and their like keep the tail for hurrying.
+        const float wing=gait.fly>0?1-step01(gait.fly*.8f,gait.fly*1.25f,rate)*(1-.4f*brake):0;
+        effort*=1-.85f*wing*(1-sat(fear*2));
         effort=std::min(1.25f,effort*(1-.6f*brake)+.16f*fabsf(turn));
         amp+=(effort-amp)*(1-expf(-dt*(gliding?4.5f:6.f)));
         phase=fmodf(phase+dt*tau*hz*(gliding?.35f:1.f),tau*64);
         spread+=(std::min(1.f,brake+.45f*still+.25f*sat(fabsf(yaw)-.5f))-spread)*(1-expf(-dt*7));
-        scull+=(gait.row*(still*(1-.6f*brake)+.12f)-scull)*(1-expf(-dt*4));
+        float stroke=gait.row*(still*(1-.6f*brake)+.12f);
+        if(gait.fly>0) stroke=-std::max(.05f,wing*(.55f+.45f*sat(rate/gait.fly))*(gliding?.35f:1.f));
+        scull+=(stroke-scull)*(1-expf(-dt*4));
         fold+=(std::max(gait.furl,gait.fold*step01(.5f,2.4f,rate)*(1-brake)*(1-.5f*sat(fabsf(turn))))-fold)*(1-expf(-dt*4));
-        finPhase=fmodf(finPhase+dt*tau*(1.1f+.9f*still)/(1+size*.8f),tau*64);
+        const float flap=gait.fly>0?1.4f+1.1f*std::min(rate,3.f):1.1f+.9f*still;
+        finPhase=fmodf(finPhase+dt*tau*flap/(1+size*.8f),tau*64);
     }
     // The fish as drawn, carried on by the time since the last step.
     FishInstance instance(float ahead=0) const {

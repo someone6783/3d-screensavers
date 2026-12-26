@@ -430,6 +430,8 @@ void eyePaint(inout Skin k,float r) {
 }
 )glsl";
 
+SCAN(goatfish,"goatfish")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> list(4);
     auto& goat=list[0];
@@ -442,6 +444,7 @@ inline std::vector<Spec> species() {
     goat.caudal={.29f,.203f,.51f,1.11f,0};
     goat.pectoral={.21f,-.026f,.158f,.041f,.59f,.41f};
     goat.pelvic={.307f,-.01f,.107f,.034f,.38f,.39f};goat.amplitude=.86f;
+    goat.scan=scan_goatfish; goat.look.live(1.3f,1.05f);
     auto& clown=list[1];
     clown.body={{0,.022f,-.014f,.018f},{.078f,.092f,-.09f,.05f},{.217f,.164f,-.147f,.079f},
                 {.403f,.179f,-.146f,.081f},{.579f,.133f,-.097f,.061f},{.727f,.055f,-.05f,.023f},

@@ -338,6 +338,13 @@ void eyePaint(inout Skin k,float r) {}
 
 enum Kind { Salema, Bream, Gilthead, Ornate, Rainbow, Damsel, Grouper };
 
+SCAN(goldlined_bream,"goldlined-bream")
+SCAN(black_bream,"black-bream")
+SCAN(red_bream,"red-bream")
+SCAN(ornate_wrasse,"ornate-wrasse")
+SCAN(rainbow_wrasse,"rainbow-wrasse")
+SCAN(giant_bass,"giant-bass")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(7);
     Spec& a=out[Salema];
@@ -348,6 +355,7 @@ inline std::vector<Spec> species() {
     a.anal={.50f,.71f,.030f,.050f,.024f,.2f,.55f,.95f};
     a.pectoral={.215f,-.035f,.135f,.030f,.45f,.30f}; a.pelvic={.30f,0,.085f,.024f,.30f,.45f};
     a.caudal={.27f,.20f,.55f,1.15f,0}; a.detail=0; a.rings=24; a.sides=14; a.amplitude=.95f;
+    a.scan=scan_goldlined_bream; a.look=ScanLook::silvery(); a.look.live(1.5f,1.5f);
     Spec& b=out[Bream];
     b.body={{0,.008f,-.030f,.012f},{.07f,.080f,-.070f,.043f},{.20f,.182f,-.142f,.070f},{.36f,.216f,-.182f,.076f},
             {.54f,.172f,-.150f,.058f},{.70f,.068f,-.066f,.029f},{.80f,.042f,-.042f,.018f}};
@@ -355,25 +363,29 @@ inline std::vector<Spec> species() {
     b.dorsal={.25f,.72f,.040f,.092f,.030f,.28f,.42f,.95f}; b.anal={.50f,.72f,.040f,.070f,.024f,.2f,.50f,.95f};
     b.pectoral={.235f,-.045f,.205f,.036f,.46f,.34f}; b.pelvic={.31f,0,.135f,.032f,.28f,.42f};
     b.caudal={.32f,.20f,.50f,1.15f,0}; b.stiffness=2.8f; b.amplitude=.85f;
+    b.scan=scan_black_bream; b.look={1.1f,.45f,.3f,.12f,.45f}; b.look.size=.85f; b.look.live(1.6f,1.2f);
     Spec& g=out[Gilthead];
     g=b; g.body={{0,.000f,-.040f,.014f},{.06f,.082f,-.070f,.045f},{.17f,.166f,-.122f,.072f},{.34f,.186f,-.152f,.080f},
             {.54f,.140f,-.124f,.060f},{.70f,.060f,-.058f,.030f},{.80f,.038f,-.038f,.018f}};
     g.eyeS=.105f; g.eyeY=.050f; g.eyeR=.026f; g.iris={.70f,.62f,.42f};
     g.dorsal={.25f,.72f,.036f,.074f,.028f,.28f,.42f,.95f}; g.caudal={.31f,.21f,.58f,1.2f,0};
+    g.scan=scan_red_bream; g.look={1,.3f,.32f,.12f,.45f}; g.look.live(1.4f,1.4f);
     Spec& o=out[Ornate];
     o.body={{0,.012f,-.012f,.010f},{.07f,.055f,-.050f,.034f},{.20f,.098f,-.092f,.052f},{.42f,.112f,-.112f,.054f},
             {.62f,.088f,-.090f,.040f},{.75f,.058f,-.058f,.024f},{.82f,.050f,-.050f,.017f}};
     o.eyeS=.090f; o.eyeY=.026f; o.eyeR=.017f; o.iris={.90f,.34f,.12f};
     o.dorsal={.24f,.77f,.034f,.052f,.044f,.3f,.40f,.85f}; o.anal={.48f,.77f,.034f,.050f,.042f,.3f,.45f,.85f};
     o.pectoral={.225f,-.018f,.135f,.040f,.62f,.05f}; o.pelvic={.28f,0,.075f,.022f,.25f,.45f};
-    o.caudal={.20f,.17f,.30f,2.2f,0}; o.waves=.9f; o.amplitude=.55f; o.bodyEnd=.82f;
+    o.caudal={.20f,.17f,.30f,2.2f,0}; o.waves=.9f; o.amplitude=.65f; o.bodyEnd=.82f;
+    o.scan=scan_ornate_wrasse; o.look.live(1.5f,1.6f);
     Spec& r=out[Rainbow];
     r.body={{0,.010f,-.010f,.008f},{.07f,.040f,-.036f,.026f},{.20f,.066f,-.062f,.040f},{.42f,.076f,-.074f,.042f},
             {.64f,.062f,-.062f,.032f},{.76f,.044f,-.044f,.021f},{.83f,.040f,-.040f,.015f}};
     r.eyeS=.090f; r.eyeY=.017f; r.eyeR=.014f; r.iris={.95f,.45f,.15f}; r.bodyEnd=.83f;
     r.dorsal={.23f,.78f,.060f,.066f,.036f,.08f,.35f,.85f}; r.anal={.47f,.78f,.028f,.042f,.034f,.3f,.45f,.85f};
     r.pectoral={.215f,-.014f,.105f,.030f,.58f,.08f}; r.pelvic={.265f,0,.055f,.016f,.22f,.45f};
-    r.caudal={.13f,.15f,-.10f,2.f,0}; r.waves=1.05f; r.amplitude=.6f;
+    r.caudal={.13f,.15f,-.10f,2.f,0}; r.waves=1.05f; r.amplitude=.7f;
+    r.scan=scan_rainbow_wrasse; r.look.live(1.6f,1.6f);
     Spec& c=out[Damsel];
     c.body={{0,.012f,-.014f,.010f},{.08f,.080f,-.070f,.042f},{.22f,.140f,-.130f,.062f},{.42f,.156f,-.150f,.062f},
             {.60f,.112f,-.110f,.044f},{.72f,.050f,-.050f,.024f},{.78f,.040f,-.040f,.017f}};
@@ -387,7 +399,8 @@ inline std::vector<Spec> species() {
     e.eyeS=.105f; e.eyeY=.062f; e.eyeR=.017f; e.iris={.55f,.38f,.16f}; e.bodyEnd=.81f; e.round=2.2f;
     e.dorsal={.27f,.74f,.055f,.085f,.055f,.78f,.35f,.80f}; e.anal={.56f,.74f,.045f,.095f,.050f,.5f,.45f,.85f};
     e.pectoral={.285f,-.045f,.165f,.062f,.60f,.18f}; e.pelvic={.31f,0,.12f,.034f,.30f,.45f};
-    e.caudal={.24f,.17f,-.10f,2.f,0}; e.waves=.75f; e.stiffness=2.6f; e.amplitude=.8f;
+    e.caudal={.24f,.17f,-.10f,2.f,0}; e.waves=.92f; e.stiffness=2.6f; e.amplitude=.85f; e.breath=.009f;
+    e.scan=scan_giant_bass; e.look=ScanLook::matt(); e.look.live(1.3f,1.3f);
     return out;
 }
 
@@ -1135,7 +1148,7 @@ struct City {
             return residents.back();
         };
         Gait disc; disc.coast=.55f; disc.row=1.2f; disc.idle=.3f; disc.lean=.45f; disc.supple=.75f;
-        Gait rower; rower.coast=.25f; rower.row=1.7f; rower.idle=.2f; rower.stride=.9f; rower.supple=1.1f; rower.lean=.3f;
+        Gait rower; rower.coast=.25f; rower.row=1.7f; rower.idle=.2f; rower.stride=.9f; rower.supple=1.1f; rower.lean=.3f; rower.fly=2.4f;
         Gait giant; giant.coast=.6f; giant.lean=.4f; giant.idle=.22f; giant.row=.9f; giant.stride=.6f;
         {auto& e=resident(Grouper,1.85f,.36f,.75f,.15f,giant); e.pause=.75f; e.gap=.30f; e.low=.3f; e.high=.9f; e.loop=.6f;
          if(doorway>=0) e.s.p=world.features[doorway].c+V{0,.1f,-1.7f};}
@@ -1171,7 +1184,7 @@ struct City {
         if(half<6) roosts={{-1.1f,f+4.6f,1.f},{.45f,f+5.0f,4.0f},{1.5f,f+4.1f,1.6f}};
         if(half>11) {roosts.push_back({-9.6f,f+4.6f,4.f}); roosts.push_back({10.6f,f+4.4f,4.5f});}
         damsels.speed=.17f; damsels.space=1.7f; damsels.sight=5; damsels.align=.35f; damsels.cohere=.10f; damsels.part=2.f;
-        Gait hover; hover.coast=.4f; hover.row=1.5f; hover.idle=.8f;
+        Gait hover; hover.coast=.4f; hover.row=1.5f; hover.idle=.8f; hover.fly=1.5f;
         fill(damsels,Damsel,some(64),.17f,.24f,.13f,hover,[&](int i) {
             V d=rnd.onSphere()*rnd(.2f,1); return roosts[i%roosts.size()]+V{d.x*1.1f,d.y*.6f,d.z*.9f};});
     }

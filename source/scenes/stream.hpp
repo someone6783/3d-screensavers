@@ -367,6 +367,11 @@ void paintFin(inout Skin k,int fin,vec3 lp,vec4 d,float seed) {
 void eyePaint(inout Skin k,float r) {}
 )glsl";
 
+SCAN(trout,"trout")
+SCAN(brown_trout,"brown-trout")
+SCAN(ayu,"ayu")
+SCAN(minnow,"minnow")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(4);
     auto salmonid=[](Spec& s) {
@@ -381,13 +386,15 @@ inline std::vector<Spec> species() {
         s.pectoral={.17f,-.05f,.11f,.03f,.5f,.3f};
         s.pelvic={.44f,0,.08f,.02f,.3f,.5f};
         s.eyeS=.075f; s.eyeY=.03f; s.eyeR=.022f; s.iris={.8f,.68f,.38f}; s.pupil=.6f;
-        s.waves=.85f; s.stiffness=2.3f; s.pivot=.36f; s.amplitude=.85f;
+        s.waves=1.f; s.stiffness=2.3f; s.pivot=.36f; s.amplitude=.9f;
         s.rings=48; s.sides=28;
     };
     salmonid(out[0]);
     salmonid(out[1]);
     out[1].body[3]={.25f,.12f,-.11f,.068f};
     out[1].caudal.fork=.02f;
+    out[0].scan=scan_trout; out[0].look={1,.4f,.3f,.15f,.5f}; out[0].look.live(1.4f,1.45f);
+    out[1].scan=scan_brown_trout; out[1].look={1.15f,.25f,.32f,.1f,.45f}; out[1].look.live(1.5f,1.4f);
     {
         Spec& s=out[2]; // Grayling
         salmonid(s);
@@ -399,6 +406,7 @@ inline std::vector<Spec> species() {
         s.caudal={.28f,.19f,.38f,1.3f,0};
         s.pelvic={.42f,0,.09f,.025f,.3f,.5f};
         s.eyeS=.065f; s.eyeY=.025f; s.eyeR=.024f; s.iris={.75f,.6f,.45f};
+        s.scan=scan_ayu; s.look=ScanLook::silvery(); s.look.live(1.4f,1.3f);
     }
     {
         Spec& s=out[3]; // Minnow
@@ -411,7 +419,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.16f,-.04f,.08f,.02f,.5f,.3f};
         s.pelvic={.38f,0,.06f,.015f,.3f,.5f};
         s.eyeS=.07f; s.eyeY=.02f; s.eyeR=.03f; s.iris={.8f,.7f,.4f};
-        s.waves=1.f; s.stiffness=2.f; s.pivot=.38f;
+        s.waves=1.1f; s.stiffness=2.f; s.pivot=.38f;
+        s.scan=scan_minnow; s.look={1,.35f,.32f,.12f,.5f}; s.look.live(1.4f,1.4f);
         s.rings=18; s.sides=10; s.detail=0;
     }
     return out;

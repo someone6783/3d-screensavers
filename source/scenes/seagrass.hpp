@@ -271,10 +271,31 @@ void main() {
             u=user[11].xyz; r=cross(f,u);
         } else if(animal==3) {
             if(mat==15) {
-                float a=.65*sin(2.46*TIME-1.4*uv.x)-.22;
+                // A stroke of the front flippers, as filmed (van der Geest and
+                // others, 2022): up and forward, then down and back with the
+                // leading edge dipped, and a long glide with the flippers trailing.
+                float side=sign(p.z), t=uv.x;
+                float c=fract(TIME*1.571/6.2831853-.05*t);
+                float rise=smoothstep(0.,.28,c), fall=smoothstep(.28,.54,c), rest=smoothstep(.54,.78,c);
+                float work=1.-.72*smoothstep(0.,.25,dir.w);
+                float a=work*mix(mix(mix(-.10,.78,rise),-.68,fall),-.10,rest)-.10;
+                float b=work*mix(mix(mix(-.32,.30,rise),-.46,fall),-.32,rest);
+                float turn=work*2.*(rise*(1.-rise)-1.25*fall*(1.-fall))*smoothstep(0.,.3,t);
+                vec2 o=p.xy-vec2(.239+.12*t-.51*t*t,-.029);
+                p.xy+=vec2(o.x*cos(turn)-o.y*sin(turn),o.x*sin(turn)+o.y*cos(turn))-o;
+                N.xy=vec2(N.x*cos(turn)-N.y*sin(turn),N.x*sin(turn)+N.y*cos(turn));
                 float k=abs(p.z)-.135;
-                p.y+=k*sin(a); p.z-=sign(p.z)*k*(1.-cos(a));
-                N.yz=mat2(cos(a),-sin(a)*sign(p.z),sin(a)*sign(p.z),cos(a))*N.yz;
+                vec3 r=vec3(p.x-.239,p.y+.029,k);
+                r=vec3(r.x*cos(b)+r.z*sin(b),r.y,r.z*cos(b)-r.x*sin(b));
+                r=vec3(r.x,r.y*cos(a)+r.z*sin(a),r.z*cos(a)-r.y*sin(a));
+                p=vec3(.239+r.x,r.y-.029,side*(.135+r.z));
+                N.z*=side;
+                N=vec3(N.x*cos(b)+N.z*sin(b),N.y,N.z*cos(b)-N.x*sin(b));
+                N=vec3(N.x,N.y*cos(a)+N.z*sin(a),(N.z*cos(a)-N.y*sin(a))*side);
+            } else if(p.x<-.3 && abs(p.z)>.1) {
+                // The hind flippers only steer.
+                float a=.16*sin(.61*TIME+sign(p.z));
+                p.y+=(-.3-p.x)*sin(a);
             }
             if(mat==16 || mat==12 || mat==17) {
                 float a=-dir.w*smoothstep(.25,.43,p.x);
@@ -584,6 +605,10 @@ void paintFin(inout Skin k,int fin,vec3 p,vec4 d,float seed) {
 }
 void eyePaint(inout Skin k,float r) {}
 )glsl";
+SCAN(rainbow_wrasse,"rainbow-wrasse")
+SCAN(pipefish,"pipefish")
+SCAN(grunt,"grunt")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(4);
     Spec& wrasse=out[0];
@@ -595,6 +620,7 @@ inline std::vector<Spec> species() {
     wrasse.pelvic={.24f,.013f,.089f,.026f,.27f,.45f};
     wrasse.caudal={.226f,.20f,.052f,1,0};wrasse.eyeS=.11f;wrasse.eyeY=.028f;
     wrasse.iris={1,.64f,.043f};wrasse.rings=31;wrasse.sides=16;
+    wrasse.scan=scan_rainbow_wrasse; wrasse.look.live(1.6f,1.6f);
     Spec& cow=out[1];
     cow.body={{0,-.042f,-.089f,.035f},{.058f,.036f,-.12f,.067f},{.14f,.139f,-.149f,.114f},
               {.24f,.164f,-.149f,.132f},{.44f,.135f,-.138f,.122f},{.576f,.079f,-.118f,.091f},
@@ -614,7 +640,7 @@ inline std::vector<Spec> species() {
     pipe.pectoral={.225f,0,.049f,.01f,.62f,.22f};
     pipe.caudal={.047f,.048f,-.24f,1,0};
     pipe.eyeS=.156f;pipe.eyeY=.014f;pipe.eyeR=.012f;pipe.sides=12;pipe.rings=33;
-    pipe.amplitude=.54f;pipe.waves=1.24f;
+    pipe.amplitude=.54f;pipe.waves=1.24f;pipe.scan=scan_pipefish;pipe.look=ScanLook::matt();pipe.look.live(1.3f,1.3f);
     Spec& grunt=out[3];
     grunt.body={{0,.006f,-.041f,.018f},{.136f,.092f,-.089f,.048f},{.36f,.136f,-.097f,.071f},
                 {.53f,.106f,-.076f,.048f},{.716f,.041f,-.036f,.02f},{.8f,.055f,-.047f,.012f}};
@@ -623,6 +649,7 @@ inline std::vector<Spec> species() {
     grunt.anal={.516f,.726f,.046f,.059f,.035f,.34f,.61f,.94f};
     grunt.caudal={.31f,.20f,.47f,1.35f,0};grunt.pectoral={.203f,-.016f,.124f,.029f,.44f,.26f};
     grunt.detail=0;grunt.sides=10;grunt.rings=18;
+    grunt.scan=scan_grunt;grunt.look={1.1f,.4f,.3f,.12f,.45f};grunt.look.live(1.4f,1.4f);
     return out;
 }
 
@@ -706,7 +733,7 @@ struct Motion {
             s.seed=r();s.phase=r(0,tau);
             s.size=(k==0?.556f:k==1?.65f:k==2?.514f:.235f)*r(.88f,1.12f);
             s.girth=k==1?.25f:.17f;s.gait.coast=k==1?0:.62f;s.maxTurn=k==3?3.1f:k==1?1.32f:2.24f;
-            s.gait.supple=k==1?.05f:k==2?.48f:.67f;s.gait.row=k==1?1.18f:1;
+            s.gait.supple=k==1?.05f:k==2?.48f:.67f;s.gait.row=k==1?1.18f:1;s.gait.fly=k==0?2.4f:0;
             s.gait.lean=k==1?.066f:.24f;s.accel=.97f;s.maxPitch=k==1?.19f:k==2?.33f:.39f;
             s.cruise=k==0?.28f:k==1?.113f:k==2?.154f:.336f;
             V home={r(-half*.8f,half*.8f),r(1.08f,1.78f),r(-.41f,1.27f)};

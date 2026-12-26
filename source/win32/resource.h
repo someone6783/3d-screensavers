@@ -5,3 +5,4 @@
 #define IDC_DAY 103
 #define IDC_NIGHT 104
 #define IDC_FPS 105
+#define IDC_QUALITY 106

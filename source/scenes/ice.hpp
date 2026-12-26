@@ -93,6 +93,10 @@ void eyePaint(inout Skin k,float r) {
 }
 )glsl";
 
+SCAN(char,"char")
+SCAN(codling,"codling")
+SCAN(sculpin,"sculpin")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(3);
     Spec& a=out[0];
@@ -106,7 +110,8 @@ inline std::vector<Spec> species() {
     a.pectoral={.191f,-.048f,.143f,.037f,.34f,.36f};
     a.pelvic={.429f,0,.109f,.038f,.22f,.61f};
     a.caudal={.24f,.179f,.245f,1.53f,0};
-    a.waves=.795f;a.amplitude=.92f;a.rings=30;a.sides=16;
+    a.waves=1.f;a.amplitude=.95f;a.rings=30;a.sides=16;
+    a.scan=scan_char;a.look={1.1f,.35f,.3f,.12f,.5f};a.look.live(1.9f,1.75f,{1.15f,.95f,.85f});
     Spec& b=out[1];
     b.body={{0,.021f,-.01f,.013f},{.06f,.043f,-.038f,.034f},{.148f,.069f,-.067f,.055f},
             {.284f,.082f,-.077f,.055f},{.498f,.063f,-.054f,.036f},{.674f,.044f,-.034f,.023f},
@@ -119,6 +124,7 @@ inline std::vector<Spec> species() {
     b.pectoral={.207f,-.019f,.135f,.033f,.38f,.29f};
     b.pelvic={.172f,0,.076f,.026f,.29f,.45f};
     b.caudal={.192f,.151f,.42f,1.18f,0};b.detail=0;b.rings=18;b.sides=10;
+    b.waves=1.1f;b.scan=scan_codling;b.look={1.1f,.4f,.3f,.1f,.4f};b.look.live(1.4f,1.2f);
     Spec& c=out[2];
     c.body={{0,.052f,-.026f,.071f},{.09f,.088f,-.092f,.118f},{.16f,.131f,-.095f,.146f},
             {.266f,.097f,-.091f,.126f},{.42f,.079f,-.075f,.078f},{.628f,.039f,-.049f,.03f},
@@ -128,6 +134,7 @@ inline std::vector<Spec> species() {
     c.dorsal2={.463f,.742f,.034f,.079f,.03f,.32f,.28f,.85f};
     c.anal={.465f,.728f,.024f,.052f,.018f,.41f,.4f,.8f};
     c.pectoral={.243f,-.016f,.261f,.13f,1.21f,.43f};
+    c.scan=scan_sculpin;c.look=ScanLook::matt();
     c.pelvic={.193f,0,.14f,.071f,.6f,.18f};c.caudal={.184f,.155f,-.14f,1.5f,0};
     return out;
 }
@@ -638,11 +645,10 @@ struct CodDetails {
         }
     }
     void draw(FishKit& kit) {
-        if(fish.empty()) return;
+        if(fish.empty() || kit.scanned(1)) return;
         glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,buffer);
         glBufferData(GL_ARRAY_BUFFER,fish.size()*sizeof(FishInstance),fish.data(),GL_STREAM_DRAW);
-        auto& s=kit.specs[1];
-        kit.main.use();kit.main.set("species",1);kit.main.set("swim",s.waves,s.stiffness,s.pivot,s.amplitude);
+        kit.use(1,false);
         glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         extra.draw(int(fish.size()));
         glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);

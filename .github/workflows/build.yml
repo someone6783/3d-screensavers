@@ -38,7 +38,7 @@ jobs:
           for scene in FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream Shipwreck MantaReef Mangrove FloodedForest Seamount Cenote GardenEels UnderIce CichlidLake SeagrassMeadow SunkenCity CoralWall Jetty; do
             cp "$scene" "$scene-Night" "$dir/"
           done
-          cp -r Linux README.md LICENSE.md "$dir/"
+          cp -r Linux README.md CREDITS.md LICENSE.md "$dir/"
           zip -r 3d-screensavers-linux-x86-64.zip "$dir"
 
       # Uploaded as is, because the action's own zip would drop the
@@ -76,7 +76,7 @@ jobs:
             cp "Windows/$scene.scr" "$dir/Windows/"
           done
           cp Windows/*.cmd "$dir/Windows/"
-          cp README.md LICENSE.md "$dir/"
+          cp README.md CREDITS.md LICENSE.md "$dir/"
           zip -r 3d-screensavers-windows-x86-64.zip "$dir"
 
       - uses: actions/upload-artifact@v7

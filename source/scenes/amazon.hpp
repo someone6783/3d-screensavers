@@ -830,10 +830,7 @@ struct Barbels {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,buffer);
         glBufferData(GL_ARRAY_BUFFER,sizeof fish,&fish,GL_STREAM_DRAW);
-        auto& sp=kit.specs[Arowana];
-        kit.main.use();
-        kit.main.set("species",Arowana);
-        kit.main.set("swim",sp.waves,sp.stiffness,sp.pivot,sp.amplitude);
+        kit.use(Arowana,false);
         mesh.draw();
     }
 };

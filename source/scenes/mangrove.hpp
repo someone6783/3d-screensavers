@@ -151,6 +151,8 @@ void paintFin(inout Skin k,int fin,vec3 lp,vec4 d,float seed) {
 void eyePaint(inout Skin k,float r) {}
 )glsl";
 
+SCAN(snapper,"snapper")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(4);
     Spec& archer=out[0];
@@ -181,6 +183,7 @@ inline std::vector<Spec> species() {
     snap.anal={.532f,.695f,.04f,.074f,.029f,.28f,.61f,.97f};
     snap.pectoral={.17f,-.042f,.12f,.033f,.45f,.36f};
     snap.caudal={.28f,.20f,.42f,1.1f,0};snap.detail=0;snap.rings=21;snap.sides=12;
+    snap.scan=scan_snapper; snap.look.live(1.4f,1.5f);
     Spec& cuda=out[3];
     cuda.body={{0,.021f,-.004f,.012f},{.071f,.03f,-.022f,.025f},{.15f,.048f,-.05f,.041f},
                {.31f,.062f,-.061f,.049f},{.45f,.058f,-.05f,.042f},{.66f,.035f,-.03f,.022f},
@@ -192,7 +195,7 @@ inline std::vector<Spec> species() {
     cuda.caudal={.205f,.151f,.51f,1.16f,0};
     cuda.pectoral={.181f,-.024f,.086f,.023f,.39f,.30f};
     cuda.pelvic={.414f,0,.056f,.018f,.34f,.41f};
-    cuda.waves=.79f;cuda.amplitude=.62f;cuda.pivot=.42f;
+    cuda.waves=1.f;cuda.amplitude=.62f;cuda.pivot=.42f;
     return out;
 }
 

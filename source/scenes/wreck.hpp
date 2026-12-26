@@ -110,6 +110,11 @@ void paintFin(inout Skin k,int fin,vec3 lp,vec4 d,float seed) {
 void eyePaint(inout Skin k,float r) {}
 )glsl";
 
+SCAN(grouper,"grouper")
+SCAN(pompano,"pompano")
+SCAN(snapper,"snapper")
+SCAN(herring,"herring")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(7);
     {
@@ -125,7 +130,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.26f,-.035f,.15f,.065f,.55f,.25f};
         s.pelvic={.27f,0,.09f,.03f,.3f,.5f};
         s.eyeS=.085f; s.eyeY=.055f; s.eyeR=.014f; s.iris={.55f,.42f,.2f};
-        s.waves=.75f; s.stiffness=2.7f; s.pivot=.37f; s.amplitude=.7f; s.rings=48; s.sides=30;
+        s.waves=.92f; s.stiffness=2.7f; s.pivot=.37f; s.amplitude=.8f; s.breath=.009f; s.rings=48; s.sides=30;
+        s.scan=scan_grouper; s.look=ScanLook::matt(); s.look.live(1.2f,1.3f);
     }
     {
         Spec& s=out[1]; // Atlantic spadefish
@@ -140,7 +146,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.25f,-.04f,.12f,.04f,.5f,.25f};
         s.pelvic={.28f,0,.16f,.03f,.25f,.6f};
         s.eyeS=.085f; s.eyeY=.035f; s.eyeR=.026f; s.iris={.55f,.5f,.35f};
-        s.waves=.8f; s.stiffness=2.6f; s.pivot=.36f; s.amplitude=.65f; s.rings=30; s.sides=16;
+        s.waves=.92f; s.stiffness=2.6f; s.pivot=.36f; s.amplitude=.75f; s.rings=30; s.sides=16;
+        s.scan=scan_pompano; s.look=ScanLook::silvery(); s.look.live(1.5f,1.3f);
     }
     {
         Spec& s=out[2]; // Great barracuda
@@ -170,7 +177,8 @@ inline std::vector<Spec> species() {
         s.pectoral={.23f,-.025f,.14f,.03f,.5f,.3f};
         s.pelvic={.25f,0,.09f,.025f,.3f,.5f};
         s.eyeS=.09f; s.eyeY=.045f; s.eyeR=.028f; s.iris={.9f,.8f,.5f}; s.pupil=.62f;
-        s.waves=.88f; s.stiffness=2.5f; s.pivot=.37f; s.rings=24; s.sides=14; s.detail=0;
+        s.waves=.98f; s.stiffness=2.5f; s.pivot=.37f; s.rings=24; s.sides=14; s.detail=0;
+        s.scan=scan_snapper; s.look.live(1.4f,1.5f);
     }
     {
         Spec& s=out[4]; // Silverside
@@ -181,7 +189,8 @@ inline std::vector<Spec> species() {
         s.anal={.52f,.70f,.05f,.075f,.02f,.2f,.7f,1.f};
         s.caudal={.26f,.20f,.60f,1.1f,0};
         s.eyeS=.075f; s.eyeY=.014f; s.eyeR=.034f; s.iris={.85f,.88f,.85f};
-        s.waves=1.f; s.stiffness=2.2f; s.pivot=.38f; s.rings=9; s.sides=7; s.detail=0;
+        s.waves=1.1f; s.stiffness=2.2f; s.pivot=.38f; s.rings=9; s.sides=7; s.detail=0;
+        s.scan=scan_herring; s.look={1.1f,.7f,.25f,.25f,.35f}; s.look.live(1.5f,1.3f);
     }
     {
         Spec& s=out[5]; // Blue chromis
@@ -208,7 +217,7 @@ inline std::vector<Spec> species() {
         s.pectoral={.25f,-.03f,.15f,.05f,.5f,.2f};
         s.pelvic={.26f,0,.15f,.03f,.3f,.5f};
         s.eyeS=.105f; s.eyeY=.055f; s.eyeR=.023f; s.iris={.95f,.75f,.15f}; s.pupil=.6f;
-        s.waves=.7f; s.stiffness=2.8f; s.pivot=.36f; s.amplitude=.5f;
+        s.waves=.9f; s.stiffness=2.8f; s.pivot=.36f; s.amplitude=.6f;
     }
     return out;
 }
@@ -623,8 +632,9 @@ public:
         };
         Gait giant; giant.coast=.6f; giant.lean=.4f; giant.idle=.25f; giant.row=.8f; giant.stride=.6f;
         Gait lance; lance.coast=.8f; lance.idle=.25f; lance.row=.5f; lance.stride=.75f; lance.fold=.9f; lance.furl=.55f;
-        Gait picker; picker.coast=.75f; picker.row=1.2f; picker.idle=.25f; picker.supple=1.2f;
+        Gait picker; picker.coast=.75f; picker.row=1.2f; picker.idle=.25f; picker.supple=1.2f; picker.fly=1.6f;
         Gait disc; disc.coast=.5f; disc.row=1.3f; disc.idle=.25f; disc.supple=.7f; disc.lean=.5f;
+        Gait grazer=disc; grazer.fly=1.4f;
         {
             auto& e=residents[resident(0,1.8f,.42f,.6f,giant,hull.world({-3,1.2f,-3.4f}))];
             e.s.girth=.15f; e.pause=.3f; e.gap=.25f; e.low=.35f; e.high=.9f; e.loop=.8f;
@@ -635,7 +645,7 @@ public:
             hunters.push_back({6.+11*i,0,false});
         }
         for(int i=0;i<4;++i) {
-            auto& e=residents[resident(6,.40f,.26f,1.6f,disc,hull.world({4.f-i*.4f,2.f,-3.2f}))];
+            auto& e=residents[resident(6,.40f,.26f,1.6f,grazer,hull.world({4.f-i*.4f,2.f,-3.2f}))];
             e.s.girth=.12f; e.pause=.5f; e.gap=.4f; e.low=.4f; e.high=1.2f; e.graze=.35f;
         }
         for(int i=0;i<some(46);++i) {

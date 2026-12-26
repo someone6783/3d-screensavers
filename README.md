@@ -33,7 +33,29 @@ Everything in the scenes is modelled in three dimensions: there are no backgroun
 
 Each scene spans every connected monitor as one continuous view, whatever their number, shape or arrangement: wide, square, portrait or a mixture. When a monitor is added, removed or turned, the scene is built again to fit. The program exits when the screen goes to sleep.
 
-The scenes also adapt to the graphics card. They start at the desktop resolution, capped at 8.4 million pixels and the card's size limits. If a frame takes too long, the scene can drop to half the desktop width and height, or lower if the initial cap requires it. The image always fills the screen. When there is time to spare the resolution goes back up.
+At the quality you choose, the scenes also adapt to the graphics card. They start at the desktop resolution, capped at 8.4 million pixels and the card's size limits. If a frame takes too long, the scene can drop to half the desktop width and height, or lower if the initial cap requires it. The image always fills the screen. When there is time to spare the resolution goes back up.
+
+## Quality
+
+Four settings trade detail for speed. **Realistic** is the default.
+
+| Setting | What it draws |
+| --- | --- |
+| Efficient | Fish drawn from scratch, at up to 70% of the desktop's width and height, with plainer light. For old or busy graphics cards, and to save power |
+| Balanced | The same fish at full resolution, with smooth edges and finer light and shadows |
+| Realistic | Many fish become models of real animals, made from photographs |
+| Ultra | Those models in full detail further away, smoother edges and the finest light. For fast graphics cards |
+
+Choose one in the settings window (see below), press **G** while a scene is showing to step through them, or start a scene with `--quality efficient`, `balanced`, `realistic` or `ultra`. Marks at the bottom of the screen show the level for a moment.
+
+Time to draw one frame at 1920 × 1080 on a GeForce GTX 770 from 2013. A frame may take up to 33 ms at 30 frames per second; above that the scene lowers its resolution.
+
+| Setting | Lightest scene | Typical | Heaviest scene |
+| --- | --- | --- | --- |
+| Efficient | 8 ms | 12 ms | 20 ms |
+| Balanced | 14 ms | 20 ms | 34 ms |
+| Realistic | 14 ms | 20 ms | 34 ms |
+| Ultra | 20 ms | 34 ms | 59 ms |
 
 ## Installing as a screensaver
 
@@ -43,7 +65,7 @@ All twenty scenes can also be your screensaver. Installed scenes follow the cloc
 
 Run `Linux/install.sh`. It installs for your user only, needs no password and changes no system settings. `Linux/uninstall.sh` removes it again. After rebuilding the scenes, run the installer again to copy the new versions.
 
-- **Cinnamon:** Cinnamon's screensaver can't play animations. Instead, a small helper draws a fish scene inside Cinnamon's screensaver window whenever it starts. Cinnamon stays in charge, so set the delay and locking in **System Settings › Screensaver** as before. The first key press or mouse movement closes the fish and shows Cinnamon's screen underneath. If the screen is locked and you walk away, the fish return after 30 seconds, once Cinnamon's unlock screen has gone. Open **Fish Screensaver** from the menu to choose a scene, or a different one each time, as well as the lighting and frame rate. With the lighting following the clock, **At night** either keeps the same scene in its night lighting or changes to another scene from 7 pm to 6 am. **Change scene** moves on to another scene every so many minutes, showing each one before any repeats. **Brightness** sets the monitors to a percentage while the fish show, and puts back each monitor's earlier brightness when they close. It needs `ddcutil` and monitors with DDC/CI turned on. To try it straight away, run `cinnamon-screensaver-command --activate`.
+- **Cinnamon:** Cinnamon's screensaver can't play animations. Instead, a small helper draws a fish scene inside Cinnamon's screensaver window whenever it starts. Cinnamon stays in charge, so set the delay and locking in **System Settings › Screensaver** as before. The first key press or mouse movement closes the fish and shows Cinnamon's screen underneath. If the screen is locked and you walk away, the fish return after 30 seconds, once Cinnamon's unlock screen has gone. Open **Fish Screensaver** from the menu to choose a scene, or a different one each time, as well as the lighting, frame rate and quality. With the lighting following the clock, **At night** either keeps the same scene in its night lighting or changes to another scene from 7 pm to 6 am. **Change scene** moves on to another scene every so many minutes, showing each one before any repeats. **Brightness** sets the monitors to a percentage while the fish show, and puts back each monitor's earlier brightness when they close. It needs `ddcutil` and monitors with DDC/CI turned on. To try it straight away, run `cinnamon-screensaver-command --activate`.
 - **MATE and Xfce:** the scenes are listed in Screensaver Preferences.
 - **xscreensaver:** the installer adds the scenes to the top of the list in `~/.xscreensaver` and keeps the old file as `~/.xscreensaver.before-fish`. If you have never opened xscreensaver-settings, open and close it once, then run the installer again.
 
@@ -57,10 +79,10 @@ The `Windows` folder in the Windows zip holds a `.scr` screensaver for each scen
 
 - Copy the folder to the Windows PC and double-click `Install.cmd`. Windows asks for permission, since screensavers live in the System32 folder. The script copies all twenty there and opens Screen Saver Settings, where you pick one. `Uninstall.cmd` removes them.
 - Without administrator access, right-click one `.scr` file and choose **Install** instead.
-- **Settings…** chooses the lighting (follow the clock, always day or always night) and the frame rate. The choice is kept for each scene.
+- **Settings…** chooses the lighting (follow the clock, always day or always night), the frame rate and the quality. The choice is kept for each scene.
 - As on Linux, the scene spans every monitor and adapts when they change. Drawing stops while the monitors are off.
 
-The first ten scenes were tested under Wine on Linux. The ten newest have been built for Windows but not run there, and none has been tried on a Windows PC yet. Windows may warn that they come from an unknown publisher, because they aren't signed.
+All twenty scenes have been tested under Wine on Linux, but none has been tried on a Windows PC yet. Windows may warn that they come from an unknown publisher, because they aren't signed.
 
 Rebuild them with `make -C source -j4 windows`. This needs the MinGW-w64 cross-compiler (`sudo apt install g++-mingw-w64-x86-64`). The Windows front end is [source/win32/saver.cpp](source/win32/saver.cpp); the scenes are the same as on Linux.
 
@@ -73,9 +95,12 @@ The plants, driftwood, stones, corals and flowers are 3D geometry generated at s
 
 ## Procedural scenes
 
-The other seventeen scenes contain no artwork at all. Every fish, plant, stone and jelly is 3D geometry generated at startup. Each fish is built from a side profile with separate fins and eyes, and its body bends with a travelling swimming wave. Its markings are painted procedurally.
+In the other seventeen scenes every plant, stone, jelly and drawn fish is 3D geometry generated at startup. Each drawn fish is built from a side profile with separate fins and eyes, and its markings are painted procedurally.
+
+At the Realistic and Ultra settings, 13 of these scenes also use 39 fish [modelled from photographs](CREDITS.md) of real ones, from sardines and trout to hammerheads. Only some species have been scanned, so most stand in for a close relative, and the rest stay drawn. Flooded Forest, Cenote, Cichlid Lake and Deep Sea are drawn throughout, as are Fish Tank, Koi Pond and Reef 3D.
 
 - Light: sunlight through the moving surface makes caustics on the bed and shafts in the water, with shadows from the kelp, rocks and fish. Looking up shows Snell's window. In Trout Stream, the underside of the surface also mirrors the stream bed.
+- Swimming follows [published measurements](CREDITS.md#movement) of real animals. A wave grows from a fish's head to its tail, which swings a fifth of the body length, and speed comes from beating faster. Frightened fish curl into a C before they bolt. Wrasses, parrotfish and damsels row or fly with their pectoral fins and keep the tail for bursts. Mantas push down faster than they lift, twisting the wing tips. Turtles glide between strokes, jellies rest between pulses, and hammerheads swim tilted to one side.
 - Movement: the fish know the shape of what is around them. They look ahead, choose a way round or through, and tour the features of the scene, circling a rock or a mast before moving on. They swim in bursts and glides, bank into turns and use their fins to brake and hover. In a shoal each fish follows only its nearest neighbours, so alarm spreads through it as a wave.
 - Behaviour: the sardines mill and scatter when a hunter strikes. In Trout Stream the trout shelter behind boulders, dart out to take drifting food and turn smaller fish out of the best places. In Shipwreck the snappers file through the hull. In Manta Reef the mantas loop backwards to feed and call at the pinnacle to be cleaned. At night in Open Ocean and Kelp Forest, the larger fish leave trails of glowing plankton.
 - In the newer scenes: a fruit dropping into the Flooded Forest brings the whole shoal together. At the Seamount, hammerheads come in to be cleaned while the jacks wind and unwind their tornado. In the Cenote the shoal parts around the tarpon and closes in behind it. On the white sand slope, garden eels sink into their burrows ahead of a passing ray. In Cichlid Lake the males squabble and display, and a mother lets her young out of her mouth to feed. Seahorses dance in the Seagrass Meadow, two lionfish corner a shoal on the Coral Wall, and the grouper of the Sunken City leaves its doorway now and then. Under the Jetty the seadragons mirror each other in a courtship dance, and at night a lamp gathers the small fish.
@@ -83,13 +108,14 @@ The other seventeen scenes contain no artwork at all. Every fish, plant, stone a
 
 ## Controls
 
+- Press **G** to step through the four levels of [quality](#quality).
 - Press **N** to fade between daylight and moonlight.
 - Press **S** in Fish Tank or Reef 3D to call the submarine when it is away. Fish Tank starts its first pass three minutes after launch. In Reef 3D the submarine appears after about 14 seconds. Subsequent passes start three minutes apart and alternate direction. Calling the submarine early restarts the schedule. Koi Pond and the procedural scenes stay natural, with no submarine.
 - Press **Esc**, click or move the mouse to exit. Other unused keys also exit.
 
 ## Power use
 
-The default cap is 30 frames per second. To lower the cap, open a terminal in this folder and run `./FishTank --fps 20` or `./KoiPond-Night --fps 20`. All the executables accept `--fps` from 10 to 60, as well as `--night` and `--day`. They also accept `--clock`, which follows the time of day.
+The default cap is 30 frames per second. To lower the cap, open a terminal in this folder and run `./FishTank --fps 20` or `./KoiPond-Night --fps 20`. All the executables accept `--fps` from 10 to 60, as well as `--quality`, `--night` and `--day`. `--quality efficient` saves the most. They also accept `--clock`, which follows the time of day.
 
 ## Source and diagnostics
 
@@ -107,8 +133,10 @@ source/build/testpond --night --benchmark 30 --paced
 source/build/test3d --capture 4 reef.png
 ```
 
+The fish modelled from photographs, and the tools that prepare them, are in [source/models](source/models/README.md).
+
 The [Fish Tank](source/art/tank-prompts.md) and [Koi Pond](source/art/pond-prompts.md) artwork notes link to the fish textures and include their generation prompts.
 
 ## Licence
 
-Free to use, change and share for any noncommercial purpose, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Commercial use isn't allowed.
+Free to use, change and share for any noncommercial purpose, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Commercial use isn't allowed. The fish modelled from photographs have their own licences, listed in [CREDITS.md](CREDITS.md): 38 are in the public domain, and the reef shark is by DigitalLife3D under CC BY-NC 4.0.

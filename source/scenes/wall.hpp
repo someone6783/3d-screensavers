@@ -134,6 +134,11 @@ void eyePaint(inout Skin k,float r) {k.emit+=level()*vec3(.39,.41,.43)*line(r-.3
 
 enum Kind {Lion,Wrasse,Emperor,Pyramid,Anthias,Trevally,Glass,Flash,Hawk};
 
+SCAN(lionfish,"lionfish")
+SCAN(parrotfish,"parrotfish")
+SCAN(anthias,"anthias")
+SCAN(giant_trevally,"giant-trevally")
+
 inline std::vector<Spec> species() {
     std::vector<Spec> out(9);
     auto& l=out[Lion];
@@ -144,6 +149,7 @@ inline std::vector<Spec> species() {
     l.anal={.51f,.709f,.076f,.156f,.043f,.33f,.21f,1.13f};
     l.pelvic={.29f,.01f,.297f,.06f,.49f,1.1f};l.caudal={.284f,.206f,-.165f,1.8f,0};
     l.stiffness=3.1f;l.amplitude=.52f;
+    l.scan=scan_lionfish;l.look=ScanLook::matt();l.look.tint={1.5f,.85f,.75f};
 
     auto& w=out[Wrasse];
     w.body={{0,.003f,-.058f,.067f},{.055f,.023f,-.084f,.07f},{.11f,.09f,-.122f,.083f},
@@ -153,7 +159,8 @@ inline std::vector<Spec> species() {
     w.dorsal={.28f,.74f,.023f,.092f,.045f,.72f,.36f,1.15f};
     w.anal={.53f,.733f,.046f,.092f,.036f,.52f,.44f,1.21f};
     w.pectoral={.296f,-.02f,.185f,.098f,.24f,.52f};w.pelvic={.314f,0,.127f,.051f,.14f,.35f};
-    w.caudal={.244f,.145f,-.085f,2,0};w.amplitude=.68f;w.rings=53;
+    w.caudal={.244f,.145f,-.085f,2,0};w.amplitude=.75f;w.rings=53;
+    w.scan=scan_parrotfish;w.look.size=.72f;w.look.live(1.5f,1.6f,{.85f,1.05f,1.1f});
 
     auto& a=out[Emperor];
     a.body={{0,.01f,-.039f,.018f},{.087f,.106f,-.132f,.045f},{.208f,.191f,-.208f,.075f},
@@ -177,6 +184,7 @@ inline std::vector<Spec> species() {
     s.anal={.459f,.677f,.054f,.106f,.028f,.38f,.38f,1.f};
     s.pectoral={.19f,-.028f,.144f,.045f,.46f,.39f};s.caudal={.382f,.222f,.51f,.77f,0};
     s.detail=0;s.rings=15;s.sides=10;
+    s.scan=scan_anthias; s.look.live(1.9f,1.45f,{1.4f,.9f,.7f});
     auto& t=out[Trevally];
     t.body={{0,.014f,-.014f,.01f},{.13f,.092f,-.072f,.051f},{.32f,.125f,-.123f,.069f},
             {.49f,.101f,-.099f,.056f},{.69f,.025f,-.022f,.019f},{.79f,.019f,-.017f,.014f}};
@@ -185,8 +193,9 @@ inline std::vector<Spec> species() {
     t.anal={.434f,.675f,.05f,.113f,.014f,.12f,.41f,1.08f,.31f};
     t.pectoral={.207f,-.013f,.244f,.041f,.44f,.26f};t.caudal={.344f,.203f,.72f,.87f,0};
     t.detail=0;t.rings=23;t.sides=14;
-    out[Glass]=s;out[Flash]=s;out[Flash].eyeR=.05f;
-    auto& h=out[Hawk];h=s;h.detail=1;h.rings=34;h.sides=16;
+    t.scan=scan_giant_trevally;t.look=ScanLook::silvery();t.look.live(1.6f,1.2f);
+    out[Glass]=s;out[Glass].scan=nullptr;out[Flash]=out[Glass];out[Flash].eyeR=.05f;
+    auto& h=out[Hawk];h=out[Glass];h.detail=1;h.rings=34;h.sides=16;
     h.body={{0,.016f,-.013f,.012f},{.17f,.025f,-.044f,.031f},{.24f,.098f,-.079f,.06f},
             {.36f,.119f,-.117f,.086f},{.69f,.038f,-.034f,.026f},{.778f,.032f,-.035f,.019f}};
     h.eyeS=.237f;h.eyeY=.042f;h.caudal={.21f,.205f,-.1f,1,0};
@@ -240,9 +249,8 @@ struct Plumes:FishBuilder {
         vertices.clear();indices.clear();
     }
     void draw(FishKit& kit,bool shadow) {
-        auto& shader=shadow?kit.shadow:kit.main;
-        auto& s=kit.specs[Lion];
-        shader.use();shader.set("species",Lion);shader.set("swim",s.waves,s.stiffness,s.pivot,s.amplitude);
+        if(kit.scanned(Lion)) return;
+        kit.use(Lion,shadow);
         glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,kit.inst);
         for(int k=0;k<5;++k) glVertexAttribPointer(4+k,4,GL_FLOAT,GL_FALSE,sizeof(FishInstance),reinterpret_cast<void*>(k*16));
         if(!shadow) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
@@ -618,6 +626,7 @@ struct Drop {
             s.fwd=ring(angle);s.v=s.fwd*speed;s.cruise=speed;
             s.gait.coast=species==Lion?0:.56f;
             s.gait.supple=species==Lion?.19f:.6f;
+            s.gait.fly=species==Wrasse?2.f:species==Emperor || species==Pyramid?1.4f:0;
             s.gait.lean=.18f;s.girth=species==Lion?.58f:.37f;
             s.maxPitch=species<=Pyramid?.39f:.68f;
             s.maxTurn=species==Lion?.87f:species==Wrasse?.79f:species<=Pyramid?1.64f:3.09f;

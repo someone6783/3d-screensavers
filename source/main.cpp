@@ -128,6 +128,7 @@ struct View {
     double nextCheck=2;
     bool dpms=false;
     bool night=false,summon=false,nDown=false;
+    bool nextQuality=false;
     Mode mode;
     Window host;
     bool closeOnInput;      // close at any input, even input grabbed by the host
@@ -260,6 +261,10 @@ struct View {
                     nDown=e.type==KeyPress;
                     continue;
                 }
+                if(key==XK_g) {
+                    if(e.type==KeyPress) nextQuality=true;
+                    continue;
+                }
 #ifdef HAS_SUBMARINE
                 if(key==XK_s) {
                     if(e.type==KeyPress) summon=true;
@@ -385,6 +390,9 @@ int main(int argc,char **argv) try {
     bool clock=false,closeOnInput=false;
     double after=0;
 #endif
+#ifdef REEF_3D
+    quality=savedQuality();
+#endif
     for(int i=1;i<argc;++i) {
         if(!strcmp(argv[i],"--fps") && i+1<argc) {
             char *end;
@@ -395,6 +403,10 @@ int main(int argc,char **argv) try {
 #ifdef REEF_3D
         else if(!strcmp(argv[i],"--night")) night=true;
         else if(!strcmp(argv[i],"--day")) night=false;
+        else if(!strcmp(argv[i],"--quality") && i+1<argc) {
+            quality=qualityNamed(argv[++i]);
+            if(quality<0) throw std::runtime_error("Choose the quality: efficient, balanced, realistic or ultra.");
+        }
 #endif
 #ifdef SAVER_MODES
         else if(!strcmp(argv[i],"--clock")) clock=true;
@@ -425,7 +437,7 @@ int main(int argc,char **argv) try {
 #endif
         else {
 #ifdef REEF_3D
-            printf("%s [--fps 10..60] [--night | --day]"
+            printf("%s [--fps 10..60] [--quality efficient|balanced|realistic|ultra] [--night | --day]"
 #ifdef SAVER_MODES
                    " [--clock]\n    [--root | --window-id ID | --inside TITLE] [--close-on-input] [--after SECONDS]\n"
                    "--clock follows the time of day, with night from 7 pm to 6 am.\n"
@@ -435,7 +447,7 @@ int main(int argc,char **argv) try {
                    "--close-on-input closes at any key press or mouse movement, even when another\n"
                    "  program holds the input. --after first waits for that many idle seconds.\n"
 #endif
-                   "\nN changes the lighting.\n"
+                   "\nG steps through the four levels of quality, and N changes the lighting.\n"
 #ifdef HAS_SUBMARINE
                    "S calls the submarine.\n"
 #endif
@@ -540,6 +552,22 @@ int main(int argc,char **argv) try {
     auto start=Clock::now(),deadline=start;
     pollfd fd{ConnectionNumber(view.d),POLLIN,0};
     double missed=0; // the scene's clock stops while the display sleeps
+#ifdef REEF_3D
+    double shown=-1; // marks for the quality are on screen until then
+    // Builds the scene again, for another size or quality.
+    auto rebuild=[&] {
+        owner.reset();
+        view.recreateContext();
+        owner.reset(new Scene(view.area.w,view.area.h));
+        scene=owner.get();
+        scene->setNight(view.night,true);
+        fit();
+#ifdef REEF_TEST
+        glGenQueries(8,timer); // the old ones went with their context
+        timed=0;
+#endif
+    };
+#endif
     for(;;) {
         auto now=Clock::now();
         double time=Seconds(now-start).count();
@@ -548,18 +576,18 @@ int main(int argc,char **argv) try {
         if(view.resizedAt>=0 && time-view.resizedAt>.3) {
             // The host window changed size: build the scene again to fit.
             view.resizedAt=-1;
-            owner.reset();
-            view.recreateContext();
-            owner.reset(new Scene(view.area.w,view.area.h));
-            scene=owner.get();
-            scene->setNight(view.night,true);
-            fit();
-#ifdef REEF_TEST
-            glGenQueries(8,timer); // the old ones went with their context
-            timed=0;
-#endif
+            rebuild();
             deadline=Clock::now();
             missed=Seconds(deadline-start).count();
+            continue;
+        }
+        if(view.nextQuality) {
+            view.nextQuality=false;
+            quality=(quality+1)%qualityCount;
+            rebuild();
+            deadline=Clock::now();
+            missed=Seconds(deadline-start).count();
+            shown=missed+2.5;
             continue;
         }
         if(clock && time>=nextClock) {
@@ -608,6 +636,9 @@ int main(int argc,char **argv) try {
         if(paced) pace.end();
 #ifdef REEF_TEST
         if(!paced) glEndQuery(GL_TIME_ELAPSED);
+#endif
+#ifdef REEF_3D
+        if(time<shown) showQuality(view.area.w,view.area.h);
 #endif
         glXSwapBuffers(view.d,view.window);
 #ifdef REEF_3D

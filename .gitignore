@@ -1,6 +1,7 @@
 # Build output; ready-made programs are in the releases.
 /source/build/
 /original/
+/source/models/__pycache__/
 /Windows/*.scr
 /Cenote
 /Cenote-Night

@@ -973,7 +973,11 @@ class Scene {
         j.phase+=dt*j.rate;
         j.phase-=floorf(j.phase);
         float f=j.phase;
-        float c=ease(f/.22f)*(1-ease((f-.22f)/.6f));
+        // The bell shuts for a fifth of the beat, springs open, and then rests for
+        // half of it. The ring of water it leaves behind pushes it on again while
+        // it rests, for a third of the distance (Gemmell and others, 2013).
+        float c=ease(f/.2f)*(1-ease((f-.2f)/.3f));
+        const float coast=ease((f-.42f)/.12f)*(1-ease((f-.60f)/.25f));
         j.pulse=c;
         // Tilt slowly towards a wandering aim, back towards the middle when far out.
         Random rnd(unsigned(t/9.)+unsigned(j.seed*1e6f));
@@ -985,7 +989,7 @@ class Scene {
         // Swim up when below home, rest and sink slowly when above it.
         float effort=std::clamp(.5f+back.y*.8f,0.f,1.f);
         float speed=(j.kind==2?.03f:.05f)*effort;
-        j.p=j.p+j.axis*(speed*c*dt*3)+V{.006f,-.018f,.003f}*dt;
+        j.p=j.p+j.axis*(speed*(3.3f*c+1.6f*coast)*dt)+V{.006f,-.018f,.003f}*dt;
         // The water carries it round rocks and bones.
         V n; float gap=world.at(j.p-j.axis*(j.size*.8f),&n)-j.size*2.f;
         if(gap<0) j.p=j.p+n*(-gap*.8f*dt);

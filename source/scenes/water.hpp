@@ -201,7 +201,7 @@ void main() {
     float dist=z>=1.?f:lin/max(dot(d,camFwd.xyz),.05);
     if(d.y>0.) dist=min(dist,(SURFACE-camPos.y)/d.y);
     dist=min(dist,SHAFT_RANGE);
-    const int N=SHAFT_STEPS;
+    const int N=int(float(SHAFT_STEPS)*MARCH+.5);
     float dt=dist/float(N);
     float j=cell(gl_FragCoord.xy);
     float mu=dot(d,sunDir.xyz);
