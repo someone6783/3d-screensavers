@@ -3,18 +3,21 @@
 // the planking stand. Silversides fill the hull and part around whatever swims
 // through; snappers stream between the frames, spadefish circle the mast, and
 // a goliath grouper and barracuda come and go as they please.
-#include "coral.hpp"
+#include "salvage.hpp"
+#ifdef REEF_TEST
+#include "check.hpp"
+#endif
 
 namespace wreck {
 
 constexpr auto palette=R"glsl(
 const vec3 SIGMA=vec3(.135,.042,.032);
-const vec3 HORIZON=vec3(.018,.135,.215), ABOVE=vec3(.06,.33,.46), BELOW=vec3(.008,.06,.105);
+const vec3 HORIZON=vec3(.016,.128,.232), ABOVE=vec3(.06,.33,.46), BELOW=vec3(.008,.06,.105);
 const vec3 GLOW_WIDE=vec3(.05,.13,.15), GLOW_NARROW=vec3(.25,.35,.35);
-const vec3 AMB_UP=vec3(.24,.52,.62), AMB_SIDE=vec3(.09,.25,.33), AMB_DOWN=vec3(.05,.12,.15);
-const vec3 SUN_RGB=vec3(1.,.96,.86)*4.4, WINDOW_RGB=vec3(.5,.85,1.)*1.2;
+const vec3 AMB_UP=vec3(.34,.60,.72), AMB_SIDE=vec3(.21,.40,.49), AMB_DOWN=vec3(.16,.24,.25);
+const vec3 SUN_RGB=vec3(1.,.93,.78)*5.6, WINDOW_RGB=vec3(.5,.85,1.)*1.2;
 const vec3 NIGHT_TINT=vec3(.5,.72,1.);
-const float NIGHT_LEVEL=.05, DEPTH_DIM=.035;
+const float NIGHT_LEVEL=.085, DEPTH_DIM=.035;
 const float CAUSTIC_SCALE=.2, CAUSTIC_GAIN=1.7;
 const float SURFACE_SCALE=.07, SURFACE_CHOP=1., MIRROR_GAIN=1.1;
 const vec3 SNOW_BOX=vec3(24.,12.,24.), SNOW_DRIFT=vec3(.05,-.012,.02), SNOW_TINT=vec3(1.,.97,.88);
@@ -137,7 +140,7 @@ inline std::vector<Spec> species() {
         s.pectoral={.25f,-.04f,.12f,.04f,.5f,.25f};
         s.pelvic={.28f,0,.16f,.03f,.25f,.6f};
         s.eyeS=.085f; s.eyeY=.035f; s.eyeR=.026f; s.iris={.55f,.5f,.35f};
-        s.waves=.8f; s.stiffness=2.6f; s.pivot=.36f; s.amplitude=.65f;
+        s.waves=.8f; s.stiffness=2.6f; s.pivot=.36f; s.amplitude=.65f; s.rings=30; s.sides=16;
     }
     {
         Spec& s=out[2]; // Great barracuda
@@ -167,16 +170,17 @@ inline std::vector<Spec> species() {
         s.pectoral={.23f,-.025f,.14f,.03f,.5f,.3f};
         s.pelvic={.25f,0,.09f,.025f,.3f,.5f};
         s.eyeS=.09f; s.eyeY=.045f; s.eyeR=.028f; s.iris={.9f,.8f,.5f}; s.pupil=.62f;
-        s.waves=.88f; s.stiffness=2.5f; s.pivot=.37f; s.rings=28; s.sides=16;
+        s.waves=.88f; s.stiffness=2.5f; s.pivot=.37f; s.rings=24; s.sides=14; s.detail=0;
     }
     {
         Spec& s=out[4]; // Silverside
-        s.body={{0,.015f,-.015f,.012f},{.06f,.045f,-.04f,.03f},{.2f,.062f,-.062f,.036f},{.4f,.06f,-.062f,.034f},
-                {.6f,.042f,-.045f,.024f},{.73f,.024f,-.024f,.014f},{.79f,.02f,-.02f,.012f}};
+        s.body={{0,.010f,-.018f,.012f},{.07f,.048f,-.052f,.031f},{.2f,.078f,-.092f,.041f},{.38f,.078f,-.102f,.040f},
+                {.58f,.052f,-.066f,.027f},{.73f,.025f,-.028f,.014f},{.79f,.021f,-.022f,.011f}};
         s.bodyEnd=.79f; s.nose=.03f;
-        s.dorsal={.52f,.60f,.05f,.06f,.02f,.3f,.6f,1.f};
-        s.caudal={.22f,.17f,.55f,1.1f,0};
-        s.eyeS=.07f; s.eyeY=.01f; s.eyeR=.028f; s.iris={.85f,.88f,.85f};
+        s.dorsal={.46f,.60f,.05f,.085f,.02f,.3f,.6f,1.f};
+        s.anal={.52f,.70f,.05f,.075f,.02f,.2f,.7f,1.f};
+        s.caudal={.26f,.20f,.60f,1.1f,0};
+        s.eyeS=.075f; s.eyeY=.014f; s.eyeR=.034f; s.iris={.85f,.88f,.85f};
         s.waves=1.f; s.stiffness=2.2f; s.pivot=.38f; s.rings=9; s.sides=7; s.detail=0;
     }
     {
@@ -209,236 +213,198 @@ inline std::vector<Spec> species() {
     return out;
 }
 
-constexpr float seabed=-12.5f;
-inline float ground(float x,float z) {
-    float h=seabed+.7f*(valueNoise(x*.06f,z*.06f,3)-.5f)+.22f*(valueNoise(x*.23f,z*.23f,8)-.5f);
-    // Sand banked along the hull, scoured out at the ends.
-    float d=hypotf(x*.11f,(z-1.6f)*.30f);
-    return h+.35f*expf(-d*d*1.6f)+1.6f*ease((z-16)/16);
+// The ship and everything on it. Vertex colour carries the shading worked out
+// from how closed in a place is; the texture noise is only a finer grain.
+constexpr auto hulkVS=R"glsl(
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec4 aColor;
+layout(location=3) in vec4 aParam; // sway, along, across, seed
+out vec3 vWorld,vNormal,vColor;
+out vec4 vParam;
+flat out int vMat;
+void main() {
+    vec3 p=aPos;
+    if(aParam.x>0.) {
+        float t=TIME, ph=aParam.w*6.;
+        p.xz+=vec2(sin(t*.55+p.x*.25+ph*.3)+.35*sin(t*1.3+ph),.6*sin(t*.47+p.z*.3+ph*.5))*aParam.x*aParam.x;
+    }
+    vWorld=p; vNormal=aNormal; vColor=aColor.rgb; vParam=aParam; vMat=int(aColor.w+.5);
+#ifdef SHADOW_PASS
+    gl_Position=lightMat*vec4(p,1.);
+#else
+    gl_Position=viewProj*vec4(p,1.);
+#endif
 }
+)glsl";
 
-// The ship in its own axes: x forward along the keel, y up, z to starboard.
-struct Hull {
-    static constexpr float half=7.6f, height=3.f;
-    V origin{.4f,seabed-.35f,2.1f};
-    float yaw=.30f,list=.30f;
-    V world(V p) const {
-        p=rotate(p,{1,0,0},-list);
-        return origin+rotateY(p,yaw);
+constexpr auto hulkFS=R"glsl(
+in vec3 vWorld,vNormal,vColor;
+in vec4 vParam;
+flat in int vMat;
+#ifdef SHADOW_PASS
+void main() {}
+#else
+out vec4 fragColor;
+// The noise is read askew so that its lattice never lines up with a timber.
+const mat3 ROT=mat3(.00,.80,.60,-.80,.36,-.48,-.60,-.48,.64);
+// What the sea has laid over wood and iron since. Thin films shade into each
+// other: brown turf and silt on top, pink crust on the sides, sponge in the
+// shelter underneath. Their edges are broken up by the finest grain.
+vec4 growth(vec3 p,vec3 n,vec4 mid,vec4 fine,vec4 big) {
+    float up=smoothstep(.15,.85,n.y), under=smoothstep(.1,-.6,n.y);
+    float rag=(fine.b-.5)*.44+(fine.r-.5)*.28;
+    vec3 turf=mix(vec3(.125,.115,.050),vec3(.315,.225,.118),fine.g*.6+mid.g*.4);
+    float a=smoothstep(.30,.72,mid.b*.55+big.b*.45+rag+.26*up-.10*under);
+    vec3 c=turf;
+    // Coralline crust, dusky pink, paler at its growing rim.
+    float pink=mid.r*.6+big.r*.4+rag*.8, k=smoothstep(.50,.62,pink)*(1.-.75*up);
+    float rim=k*(1.-smoothstep(.62,.72,pink));
+    c=mix(c,mix(vec3(.34,.130,.140),vec3(.56,.290,.275),fine.r)+rim*.10,k);
+    a=max(a,k*.92);
+    // Sponge: thick, so it shades its own edge.
+    float s=big.g*.45+mid.g*.55+rag*.55+.10*under-.10*up, m=.72*smoothstep(.655,.745,s);
+    vec3 sponge=mix(vec3(.52,.185,.055),vec3(.44,.260,.095),smoothstep(.40,.60,big.b));
+    sponge=mix(sponge,vec3(.40,.13,.26),smoothstep(.55,.70,big.r));
+    c=mix(c*(1.-.35*smoothstep(.60,.665,s)*(1.-m)),sponge*(.62+.62*fine.b),m);
+    return vec4(c,max(a,m));
+}
+void main() {
+    vec3 n=normalize(vNormal), v=camPos.xyz-vWorld, L=sunDir.xyz, albedo=vColor;
+    float away=length(v), rough=.8, trans=0., shade=1., gloss=.04;
+    v/=away;
+    int m=vMat;
+    float near=1.-smoothstep(7.,15.,away);
+    vec3 q=ROT*vWorld;
+    if(m==0) {
+        // Sand, darker and littered with fragments close to the ship.
+        float w=texture(noiseTex,vWorld*.21).r;
+        vec4 fine=texture(noiseTex,q*4.1);
+        float wave=dot(vWorld.xz,vec2(.5,.87))*7.+w*10., ripple=sin(wave+.5*sin(wave));
+        float calm=smoothstep(18.,6.,away);
+        n=normalize(n+(vec3(.5,0.,.87)*cos(wave)*.16+(vec3(fine.b,.5,w)-.5)*.12)*calm);
+        shade=vColor.r;
+        albedo=vec3(.70,.63,.49)*(.80+.25*w)*(.93+.07*ripple)*(.84+.30*fine.b);
+        float litter=smoothstep(.54,.80,fine.r*.7+w*.3)*calm;
+        albedo=mix(albedo,vec3(.21,.165,.11),litter*.55);
+    } else if(m==1 || m==5 || m==6 || m==7) {
+        vec4 big=texture(noiseTex,q*.37+vParam.w*(m==5?.13:0.)), mid=texture(noiseTex,q*1.27+.3);
+        // The finest grain is lost to the water beyond a few metres.
+        float close=smoothstep(13.,9.,away);
+        vec4 fine=vec4(.5);
+        if(close>0.) fine=mix(fine,texture(noiseTex,q*4.3+.13*mid.rgb),close);
+        shade=vColor.r;
+        float cling=1.;
+        if(m==5) {
+            // Timber: long grain, darker checks, silvered where it is bare.
+            float bow=vParam.z*5.+.06*(big.r+mid.b);
+            vec4 grain=texture(noiseTex,vec3(bow,vParam.y*.052,vParam.w));
+            vec4 fibre=texture(noiseTex,vec3(bow*3.,vParam.y*.17+mid.b*.05,vParam.w*1.7));
+            float line=grain.g*.55+fibre.r*.45, check=smoothstep(.60,.70,fibre.g*.6+grain.r*.4);
+            albedo=mix(vec3(.088,.062,.043),vec3(.350,.262,.178),smoothstep(.22,.80,line));
+            albedo*=1.-.72*check*near;
+            n=normalize(n+(vec3(fibre.r,grain.g,fibre.b)-.5)*.42*near);
+            cling=.92-.35*check;
+        } else if(m==7) {
+            // A break across the grain: pale splinters, dark between them.
+            vec4 end=texture(noiseTex,vec3(vParam.y*9.,vParam.z*7.,vParam.w));
+            float ring=.5+.5*sin(vParam.y*230.+mid.b*5.);
+            albedo=mix(vec3(.050,.036,.026),vec3(.285,.215,.145),end.r*.55+ring*.25+fine.b*.2);
+            n=normalize(n+(end.rgb-.5)*.8*near);
+            cling=.55;
+        } else if(m==6) {
+            albedo=mix(vec3(.085,.040,.024),vec3(.33,.145,.052),mid.r*.5+fine.r*.5);
+            n=normalize(n+(fine.rgb-.5)*.75*near+(mid.rgb-.5)*.35);
+            cling=.8;
+        } else {
+            albedo=mix(vec3(.155,.140,.115),vec3(.36,.325,.265),mid.b*.5+fine.g*.5);
+            n=normalize(n+(mid.rgb-.5)*.75+(fine.rgb-.5)*.55*near);
+        }
+        vec4 c=growth(vWorld,n,mid,fine,big);
+        albedo=mix(albedo,c.rgb*(.72+.56*fine.b),c.a*cling);
+        n=normalize(n+(fine.rgb-.5)*.55*c.a*near);
+        // Silt settles on whatever faces up.
+        albedo=mix(albedo,vec3(.40,.365,.275)*(.8+.4*fine.b),smoothstep(.62,.98,normalize(vNormal).y+(mid.b-.5)*.5)*.50);
+    } else if(m==2) {
+        // Stony coral: ridged like a brain, or pitted with polyps.
+        float f=texture(noiseTex,q*1.6+vParam.w).r, close=1.-smoothstep(4.,9.,away);
+        if(vParam.w<.45) albedo*=mix(.82,.5+.7*abs(sin(f*34.+vParam.w*9.)),close);
+        else {
+            vec4 g=texture(noiseTex,vWorld*13.);
+            albedo*=mix(1.,.62+.76*g.b,close);
+            n=normalize(n+(g.brg-.5)*.55*close);
+        }
+        albedo*=.55+.6*smoothstep(-.6,.9,n.y);
+    } else if(m==3) {
+        // Sponge: pored and velvety, darkest down its throat.
+        vec4 g=texture(noiseTex,q*6.3+vParam.w), h=texture(noiseTex,q*2.1);
+        float pore=smoothstep(.60,.72,texture(noiseTex,q*11.).g);
+        albedo*=(.52+.55*g.b+.35*h.r)*(1.-.55*pore*near);
+        n=normalize(n+(g.rbg-.5)*.70+(h.rgb-.5)*.40);
+        trans=.16; rough=.9;
+    } else if(m==8) {
+        // Barnacles and shells: ribbed, limy, stained at the foot.
+        vec4 g=texture(noiseTex,q*9.);
+        albedo*=(.50+.60*vParam.y)*(.75+.5*g.b);
+        n=normalize(n+(g.rgb-.5)*.45);
+    } else if(m==9) {
+        if(dot(n,v)<0.) n=-n;
+        albedo*=(.45+.75*vParam.y)*(.8+.4*texture(noiseTex,vWorld*7.).b);
+        trans=.6;
+    } else if(m==10) {
+        // Laid rope, furred over.
+        float lay=sin(vParam.y*190.+vParam.z*12.566);
+        vec4 g=texture(noiseTex,q*5.);
+        albedo*=(.62+.25*lay)*(.6+.8*g.b);
+        n=normalize(n+(g.rgb-.5)*.6);
+    } else {
+        if(dot(n,v)<0.) n=-n;
+        albedo*=.8+.4*texture(noiseTex,vWorld*9.).b;
+        trans=.6;
     }
-    V turn(V d) const {return rotateY(rotate(d,{1,0,0},-list),yaw);}
-    static float rise(float x) {return x>0?height*.95f*powf(sat((x-4.2f)/3.7f),2.2f):height*.55f*powf(sat((-x-4.6f)/3.2f),2.f);}
-    static float sheer(float x) {return height+.016f*x*x+(x<-4?.35f:0);}
-    static float beam(float x) {
-        float u=x/half;
-        return 2.35f*powf(std::max(0.f,1-powf(fabsf(u),x>0?2.4f:4.f)),x>0?.75f:.6f)+(x<0?.0f:.03f);
+    float ndl=dot(n,L);
+    vec3 sun=vec3(0.);
+    if(ndl>0. || trans>0.) {
+        float bias=.0006+.0016*(1.-abs(ndl));
+        vec3 s=(lightMat*vec4(vWorld,1.)).xyz*.5+.5;
+        bool inside=s.x>0. && s.y>0. && s.x<1. && s.y<1. && s.z<1.;
+        float lit=away<8.?shadowAt(vWorld,bias):inside?texture(shadowTex,s-vec3(0.,0.,bias)):1.;
+        if(lit>0.) sun=sunLight(vWorld)*lit;
     }
-    // A point on the side: v runs from keel to rail.
-    static V side(float x,float v,float s) {
-        return {x,lerpf(rise(x),sheer(x),v),s*beam(x)*powf(v,.46f)};
-    }
-};
+    vec3 c=albedo*(sun*(max(ndl,0.)+trans*max(-ndl,0.))+ambientLight(n,vWorld)*shade);
+    c+=sun*gloss*pow(max(dot(n,normalize(v+L)),0.),20.)*step(0.,ndl);
+    fragColor=vec4(fog(c,vWorld),1.);
+}
+#endif
+)glsl";
 
-struct Wreck: Garden {
-    Hull hull;
-    std::vector<V> perches;
-    using Garden::Garden;
-    // A squared timber along a path. wide is measured along `across`.
-    void timber(const std::vector<V>& path,V across,float wide,float deep,bool solid=true) {
-        const int n=path.size();
-        float seed=rnd(), along=0;
-        for(int f=0;f<4;++f) {
-            along=0;
-            for(int i=0;i<n;++i) {
-                V d=unit(path[std::min(n-1,i+1)]-path[std::max(0,i-1)]);
-                V a=unit(across-d*dot(across,d)), b=cross(d,a);
-                V out=f==0?a:f==1?b:f==2?neg(a):neg(b), lie=f==0?b:f==1?neg(a):f==2?neg(b):a;
-                float o=(f%2?deep:wide)*.5f, l=(f%2?wide:deep)*.5f;
-                if(i) along+=length(path[i]-path[i-1]);
-                float worn=1-.18f*noise(unsigned(i*37+f*11)+unsigned(seed*9999));
-                for(int j=0;j<2;++j) {
-                    cell(i,j,n-1,1);
-                    add(path[i]+out*(o*worn)+lie*(l*worn*(j?1:-1)),out,{1,1,1},Timber,0,along,(f+j)*.21f,seed*7);
-                }
-            }
-        }
-        for(int end=0;end<2;++end) {
-            V d=unit(end?path[n-1]-path[n-2]:path[0]-path[1]), p=end?path[n-1]:path[0];
-            V a=unit(across-d*dot(across,d)), b=cross(d,a);
-            unsigned k=vertices.size();
-            for(int j=0;j<4;++j) add(p+a*(wide*.42f*(j&1?1:-1))+b*(deep*.42f*(j&2?1:-1)),d,{1,1,1},Timber,0,0,j*.2f,seed*7);
-            if((dot(cross(a,b),d)>0)) indices.insert(indices.end(),{k,k+1,k+2,k+2,k+1,k+3});
-            else indices.insert(indices.end(),{k,k+2,k+1,k+2,k+3,k+1});
-        }
-        if(!solid) return;
-        if(wide<deep*2.5f && deep<wide*2.5f) {
-            for(int i=1;i<n;++i) world.capsule(path[i-1],path[i],(wide+deep)*.28f,(wide+deep)*.28f);
-        } else for(int i=1;i<n;++i) {
-            V d=unit(path[i]-path[i-1]), a=unit(across-d*dot(across,d)), b=cross(d,a);
-            world.box(mix(path[i-1],path[i],.5f),{length(path[i]-path[i-1])*.5f,wide*.5f,deep*.5f},d,a,b);
-        }
+// Triangles that face either way, sorted so that near ones are drawn first
+// and hide what is behind them before it is shaded.
+struct Drawn {Batch solid,thin;};
+inline Drawn nearFirst(PropMesh& m,V eye) {
+    constexpr int bins=56;
+    std::vector<unsigned> out[bins+1];
+    for(size_t i=0;i+2<m.indices.size();i+=3) {
+        auto &a=m.vertices[m.indices[i]],&b=m.vertices[m.indices[i+1]],&c=m.vertices[m.indices[i+2]];
+        if(dot(cross(b.p-a.p,c.p-a.p),a.n+b.n+c.n)<0) std::swap(m.indices[i+1],m.indices[i+2]);
+        const int mat=int(a.mat+.5f);
+        const float d=length((a.p+b.p+c.p)*(1.f/3)-eye);
+        const int k=mat==SeaFan || mat==9?bins:std::clamp(int((d-1)*2.f),0,bins-1);
+        out[k].insert(out[k].end(),{m.indices[i],m.indices[i+1],m.indices[i+2]});
     }
-    void ship() {
-        auto at=[&](float x,float v,float s) {return hull.world(Hull::side(x,v,s));};
-        const V fore=hull.turn({1,0,0}), up=hull.turn({0,1,0}), right=hull.turn({0,0,1});
-        // Frames. Those on the near side have lost most of their planking and
-        // some have broken off.
-        for(int i=0;i<25;++i) {
-            float x=-7.35f+i*.6f;
-            for(float s:{-1.f,1.f}) {
-                float top=s<0?(i%7==3?.42f:i%5==1?.72f:1.f):(i%9==4?.8f:1.f);
-                top*=rnd(.94f,1.05f);
-                std::vector<V> p;
-                for(int k=0;k<=9;++k) p.push_back(at(x,.012f+(top-.012f)*k/9.f,s)-right*(s*.07f));
-                timber(p,fore,.15f,.17f);
-                if(k_%3==0) perches.push_back(p.back());
-                ++k_;
-            }
-        }
-        // Planking: all of it on the far side but for a hole, a few strakes on
-        // the near side.
-        const int strakes=11;
-        for(float s:{-1.f,1.f}) for(int k=0;k<strakes;++k) {
-            float v=.05f+.93f*k/float(strakes-1), x=-7.5f;
-            while(x<7.3f) {
-                float len=std::min(rnd(2.2f,3.9f),7.45f-x), mid=x+len*.5f;
-                bool keep;
-                if(s<0) keep=k<3?rnd()<.9f:k<5?rnd()<.55f && mid>1:(mid>4.4f && rnd()<.7f) || (mid<-5.6f && rnd()<.55f);
-                else keep=!(k>4 && k<9 && mid>-3.4f && mid<-.6f) && rnd()<.95f;
-                if(keep) {
-                    std::vector<V> p;
-                    int n=std::max(2,int(len/.6f));
-                    for(int i=0;i<=n;++i) p.push_back(at(x+.02f+(len-.04f)*i/n,v,s)+right*(s*.05f));
-                    V a=at(mid,std::min(1.f,v+.05f),s)-at(mid,std::max(.0f,v-.05f),s);
-                    timber(p,unit(a),length(at(mid,std::min(1.f,v+.045f),s)-at(mid,std::max(0.f,v-.045f),s))*.98f+.03f,.05f);
-                }
-                x+=len;
-            }
-        }
-        // Keel, stem and sternpost.
-        std::vector<V> keel;
-        for(int i=0;i<=24;++i) {float x=-7.6f+15.35f*i/24; keel.push_back(hull.world({x,Hull::rise(x)-.05f,0}));}
-        keel.push_back(hull.world({8.05f,3.75f,0})); keel.push_back(hull.world({8.25f,4.4f,0}));
-        timber(keel,right,.26f,.34f);
-        timber({hull.world({-7.55f,1.5f,0}),hull.world({-7.75f,2.8f,0}),hull.world({-7.95f,3.9f,0})},right,.24f,.3f);
-        // Deck beams that still span the hull, and what is left of the deck.
-        for(float x:{-6.6f,-5.4f,-4.2f,-1.8f,.6f,3.f,4.8f,6.f}) {
-            V a=at(x,.80f,-1),b=at(x,.80f,1);
-            bool whole=x<-4 || x>2;
-            timber(whole?std::vector<V>{a,mix(a,b,.5f)+up*.08f,b}:std::vector<V>{mix(a,b,.62f)-up*.25f,mix(a,b,.8f)-up*.05f,b},fore,.17f,.17f);
-        }
-        for(int k=0;k<7;++k) {
-            float z=-1.05f+k*.36f;
-            if(k==2) continue;
-            timber({hull.world({-6.9f,2.74f,z}),hull.world({-5.5f,2.72f,z}),hull.world({-4.1f-.5f*(k%3),2.66f-.1f*(k%2),z})},right,.31f,.05f);
-        }
-        // The stump of the mainmast, and the mast itself fallen over the side.
-        V foot=hull.world({.9f,.1f,0}), stump=hull.world({.75f,4.7f,.05f});
-        lathe(foot,unit(stump-foot),{{.24f,0},{.225f,length(stump-foot)*.5f},{.20f,length(stump-foot)*.96f},{.12f,length(stump-foot)},{0,length(stump-foot)*.93f}},12,{1,1,1},Timber,.05f,3.1f);
-        world.capsule(foot,stump,.24f,.21f);
-        perches.push_back(stump);
-        V heel=hull.world({1.7f,3.35f,-.7f}), head={5.5f,0,-3.1f};
-        head.y=ground(head.x,head.z)+.12f;
-        V run=unit(head-heel); float l=length(head-heel)+.9f;
-        lathe(heel-run*1.4f,run,{{0,0},{.19f,.02f},{.2f,l*.4f},{.14f,l+1.2f},{0,l+1.4f}},12,{1,1,1},Timber,.04f,5.3f);
-        world.capsule(heel-run*1.4f,heel+run*l,.2f,.15f);
-        V mid=mix(heel,head,.62f), yard=unit(V{.75f,.42f,.55f});
-        lathe(mid-yard*1.6f,yard,{{0,0},{.08f,.02f},{.10f,1.5f},{.07f,3.f},{0,3.1f}},9,{1,1,1},Timber,.04f,8.2f);
-        world.capsule(mid-yard*1.6f,mid+yard*1.5f,.1f,.08f);
-        perches.push_back(mid+yard*1.3f); perches.push_back(mid);
-        V sprit=hull.world({7.6f,3.9f,0}), tip=hull.world({10.6f,5.2f,0});
-        lathe(sprit,unit(tip-sprit),{{.15f,0},{.13f,1.5f},{.07f,3.1f},{0,3.2f}},10,{1,1,1},Timber,.04f,2.2f);
-        world.capsule(sprit,tip,.15f,.08f);
-        // Ballast, guns and an anchor.
-        for(int k=0;k<46;++k) {
-            float x=rnd(-4.5f,3.8f), z=rnd(-1,1);
-            V p=hull.world({x,.28f+.35f*z*z+rnd(0,.12f),z});
-            float r=rnd(.09f,.2f);
-            boulderAt(p,r);
-        }
-        gun({-3.4f,0,-2.9f},.5f,.10f); gun({2.4f,0,-3.9f},2.5f,.06f);
-        anchor({-5.6f,0,-2.5f},.5f);
+    m.indices.clear();
+    for(auto& b:out) m.indices.insert(m.indices.end(),b.begin(),b.end());
+    const int thin=out[bins].size();
+    return {{0,int(m.indices.size())-thin},{int(m.indices.size())-thin,thin}};
+}
+// Darkens what lies deep between timbers, where little skylight reaches.
+inline void occlude(PropMesh& m,const World& w) {
+    for(auto& v:m.vertices) {
+        float open=.45f*sat((w.at(v.p+v.n*.22f)+.03f)/.22f)+.55f*sat(w.at(v.p+v.n*.62f+V{0,.1f,0})/.58f);
+        const float k=.30f+.70f*open;
+        v.r*=k; v.g*=k; v.b*=k;
     }
-    void boulderAt(V p,float r) {
-        int first=vertices.size();
-        boulder(p,{r*1.2f,r*.8f,r},{1,1,1},ReefRock,rnd,7,.5f);
-        for(size_t i=first;i<vertices.size();++i) vertices[i].a0=0;
-    }
-    void gun(V p,float yaw,float dip) {
-        p.y=ground(p.x,p.z)+.13f;
-        V d=unit(V{cosf(yaw),dip,sinf(yaw)});
-        lathe(p,d,{{0,-.12f},{.06f,-.1f},{.05f,-.03f},{.2f,0},{.2f,.1f},{.185f,.12f},{.17f,.8f},{.18f,.83f},{.14f,.86f},{.115f,1.75f},{.15f,1.82f},{.15f,1.92f},{.07f,1.92f},{.065f,1.5f}},16,{1,1,1},Iron,.02f,1.f);
-        world.capsule(p,p+d*1.9f,.2f,.14f);
-        perches.push_back(p+d);
-    }
-    void anchor(V p,float yaw) {
-        p.y=ground(p.x,p.z)-.1f;
-        V s={cosf(yaw),0,sinf(yaw)}, up=unit(V{.25f*s.z,1,-.25f*s.x}+s*.45f);
-        V top=p+up*2.2f;
-        auto bar=[&](V a,V c,V b,float r0,float r1) {
-            tube(a,c,b,[&](float t){return lerpf(r0,r1,t);},10,8,{1,1,1},Iron,0,0,1.f);
-            world.capsule(a,mix(a,b,.5f)+(c-mix(a,b,.5f))*.5f,r0,r0); world.capsule(mix(a,b,.5f)+(c-mix(a,b,.5f))*.5f,b,r0,r1);
-        };
-        bar(p,p+up*1.1f,top,.075f,.055f);
-        V side=unit(cross(up,cross(s,up)));
-        for(float k:{-1.f,1.f}) {
-            V tip=p+side*(k*.85f)+up*.62f;
-            bar(p,p+side*(k*.6f)-up*.02f,tip,.08f,.05f);
-            lathe(tip-up*.12f-side*(k*.05f),unit(up*.8f+side*(k*.5f)),{{0,-.12f},{.15f,0},{.11f,.14f},{0,.3f}},6,{1,1,1},Iron,.03f,1.f);
-        }
-        V cross_=unit(cross(up,side));
-        bar(top-up*.2f-cross_*.8f,top-up*.2f,top-up*.2f+cross_*.8f,.05f,.05f);
-        // The ring.
-        for(int i=0;i<=16;++i) for(int j=0;j<=6;++j) {
-            cell(i,j,16,6);
-            float a=tau*i/16,b=tau*j/6;
-            V o=up*sinf(a)+cross_*cosf(a);
-            V n=o*cosf(b)+cross(o,cross(up,cross_))*0.f+unit(cross(up,cross_))*sinf(b);
-            add(top+up*.17f+o*.16f+n*.028f,n,{1,1,1},Iron);
-        }
-        perches.push_back(top);
-    }
-    void scatter() {
-        // Growth on the timbers.
-        V current=unit(V{.35f,0,1});
-        for(auto& p:perches) {
-            if(rnd()<.35f) continue;
-            V side=unit(cross({0,1,0},current)+V{rnd(-.3f,.3f),0,rnd(-.3f,.3f)});
-            settle(p-V{0,.04f,0},rnd(.35f,.75f),side);
-        }
-        for(int k=0;k<34;++k) {
-            float x=rnd(-7,7), s=k%3?-1.f:1.f, v=rnd(.3f,1);
-            V p=hull.world(Hull::side(x,v,s));
-            float a=rnd();
-            if(a<.5f) sponge(p,rnd(.2f,.5f)); else if(a<.8f) lump(p,rnd(.08f,.2f)); else whips(p,rnd(.4f,.8f));
-        }
-        // Low reef around the ship.
-        for(int k=0,n=0;k<900 && n<44;++k) {
-            float x=rnd(-22,22), z=rnd(-4.5f,24);
-            if(z<-2.2f && fabsf(x)<7) continue;
-            V l=rotateY(V{x,0,z}-V{hull.origin.x,0,hull.origin.z},-hull.yaw);
-            if(fabsf(l.x)<9 && fabsf(l.z)<(l.z<0?4.2f:3.4f)) continue;
-            float r=rnd(.35f,1.f); r=r*r*(z>9?1.9f:1.1f)+.25f;
-            V c={x,ground(x,z)-r*.25f,z};
-            rock(c,{r*rnd(.9f,1.3f),r*rnd(.55f,.85f),r},r>.7f && z<16);
-            ++n;
-            int grow=2+int(rnd()*4*r);
-            for(int g=0;g<grow;++g) {
-                float a=rnd(0,tau), o=rnd(.0f,.75f)*r;
-                V p={x+cosf(a)*o,c.y+r*.62f*sqrtf(std::max(0.f,1-o*o/(r*r))),z+sinf(a)*o};
-                settle(p,rnd(.35f,.8f)*(.7f+.3f*r),unit(cross({0,1,0},current)+V{rnd(-.4f,.4f),0,rnd(-.4f,.4f)}));
-            }
-        }
-        for(int k=0;k<26;++k) {
-            float x=rnd(-11,11), z=rnd(-3.6f,8);
-            V p={x,ground(x,z),z};
-            if(world.at(p+V{0,.4f,0})<.3f || (z<-2.4f && fabsf(x)<5)) continue;
-            settle(p,rnd(.25f,.55f),unit(cross({0,1,0},current)));
-        }
-    }
-private:
-    int k_=0;
-};
+}
 
 class Scene {
     Pipeline pipe;
@@ -447,9 +413,10 @@ class Scene {
     FishKit kit;
     Camera cam;
     Water water;
-    Shader reefShader,reefShadow,reefDepth;
-    GLuint reefVAO=0;
-    Batch wreckPart,sandPart;
+    Shader hulk,cast;
+    GLuint vao=0;
+    Drawn ship{};
+    Batch sand{};
     World world;
     Hull hull;
     std::vector<Explorer> residents;
@@ -457,12 +424,14 @@ class Scene {
     Shoal silver,snappers,spades;
     struct Hunter {double next=0,until=0; bool strike=false;};
     std::vector<Hunter> hunters; // the barracuda, residents 1 to 3
+    std::vector<Headway> watch; // one for each resident
+    std::vector<const Swimmer*> order;
     double simulated=0,previous=0;
     float along=0;
     float night=0,target=0;
     static constexpr float step=1.f/60;
     void place(double t,Camera& c) const {
-        float ft=float(t);
+        const double ft=t;
         V eye={4.2f*sinf(ft*.021f)+.8f*sinf(ft*.047f+1),-10.35f+.65f*sinf(ft*.017f+2),-6.6f+1.1f*sinf(ft*.013f+.6f)};
         V look={eye.x*.42f+.5f*sinf(ft*.011f),-10.75f+.25f*sinf(ft*.023f),2.f};
         c.look(eye,look);
@@ -483,7 +452,7 @@ class Scene {
     }
     V cloud(double t) const {
         // Where the silversides gather: mostly in and just above the hull.
-        float ft=float(t);
+        const double ft=t;
         return hull.world({3.6f*sinf(ft*.031f+.5f),2.5f+.9f*sinf(ft*.043f+1),-.5f+.7f*sinf(ft*.037f)});
     }
     void live(size_t index,double t,const Camera& c) {
@@ -500,26 +469,58 @@ class Scene {
             if(d>4.5f) h->until=t+1.6f;
             s.maxTurn=1.8f; s.accel=9;
             if(d<.9f || t>h->until) {h->strike=false; h->next=t+14+20*Random(unsigned(t*60)+unsigned(index))(); s.maxTurn=1.1f; s.accel=1.f;}
-        } else want=e.wish(world,t,[&](const World::Feature& f) {
+        }
+        auto weigh=[&](const World::Feature& f) {
             V d=f.c-c.pos;
             float z=dot(d,c.fwd), x=fabsf(dot(d,c.right));
             if(z<1.8f || z>19) return 0.f;
+            if(!index) {
+                // The grouper is too stout to go in among the frames.
+                V l=rotate(rotateY(f.c-hull.world({0,0,0}),-hull.yaw),{1,0,0},hull.list);
+                if(l.z>-1.8f && fabsf(l.x)<8.5f) return 0.f;
+            }
             float in=1-sat((x-c.halfWidth(z)*.8f)/2);
             // Prefer places it can see a way to.
             V to=f.c-s.p; float far=length(to)-f.r;
             float open=far>.5f && world.clear(s.p,unit(to),s.size*s.girth+.05f,far)<far*.9f?.25f:1.f;
             return (.03f+in)*open*(s.size>1?1.f:1.4f-z/16);
-        });
+        };
+        if(!h || !h->strike) want=e.wish(world,t,weigh);
+        if(watch.size()<=index) watch.resize(index+1);
+        const bool strike=h && h->strike;
+        if(watch[index].check(world,s,t,!strike && e.doing==Explorer::Rest,e.speed,want)) {
+            e.choose(world,weigh);
+            if(strike) h->until=t;
+        }
         want=want+polite(s,c);
-        for(auto& o:residents) if(&o!=&e && o.s.size>.3f) want=want+giveWay(s,o.s);
-        want=world.guide(s,want,step);
+        for(auto& o:residents) if(&o!=&e && o.s.size>.3f) {
+            want=want+giveWay(s,o.s);
+            if(std::min(s.size,o.s.size)<.9f) continue;
+            // Long fish on crossing courses pass over and under each other.
+            Swimmer x=s,y=o.s; V d=bodyGap(x,y);
+            for(float ahead:{.8f,1.6f}) {
+                x.p=s.p+s.v*ahead; y.p=o.s.p+o.s.v*ahead;
+                const V f=bodyGap(x,y); if(length(f)<length(d)) d=f;
+            }
+            const float l=length(d),look=.28f*(s.size+o.s.size);
+            if(l<look) want=want-unit(d*(1/std::max(l,.02f))+V{0,&o<&e?-.7f:.7f,0})*(.7f*(1-l/look));
+        }
+        if(!watch[index].leaving()) want=world.guide(s,want,step);
         s.steer(want,step); s.move(step); world.settle(s,step); s.animate(step);
     }
     void advance(double t) {
         Camera c=cam;
         place(t,c);
         for(size_t i=0;i<residents.size();++i) live(i,t,c);
-        float ft=float(t);
+        for(size_t i=0;i<residents.size();++i) for(size_t j=0;j<i;++j) {
+            Swimmer &a=residents[i].s,&b=residents[j].s;
+            if(std::min(a.size,b.size)<.9f) continue;
+            const V d=bodyGap(a,b); const float l=length(d),need=.10f*(a.size+b.size);
+            if(l>=need) continue;
+            const V n=(l>.02f?d*(1/l):V{0,1,0})*std::min(.007f,.06f*(need-l));
+            a.p=a.p-n; b.p=b.p+n;
+        }
+        const double ft=t;
         auto wary=[&](Swimmer& s,V& go,float bold) {
             for(size_t i=0;i<1+hunters.size() && i<residents.size();++i) {
                 const Swimmer& big=residents[i].s;
@@ -543,7 +544,7 @@ class Scene {
             wary(s,go,1);
             return go+polite(s,c);
         });
-        along+=step*.34f/2.1f;
+        along=fmodf(along+step*.34f/2.1f,float(trail.size()));
         snappers.step(world,step,[&](Swimmer& s,size_t i) {
             // Strung out along the trail, each a little behind the next.
             float u=along-1.15f*float(i)/snappers.fish.size();
@@ -568,13 +569,13 @@ public:
         pipe.init(w,h);
         frame.init();
         commonTextures();
-        shadow.init(2048);
-        water.sunAir=unit({-.42f,.80f,-.30f});
-        water.init(palette,"#define SHAFT_STEPS 10");
+        shadow.init(1536);
+        water.sunAir=unit({-.55f,.62f,-.62f});
+        water.init(palette,"#define SHAFT_STEPS 6");
         kit.init(species(),water.env.c_str(),paint);
-        reefShader.build(water.env.c_str(),"",coralVS,coralFS,"wreck");
-        reefDepth.build(water.env.c_str(),"#define DEPTH_PASS",coralVS,coralFS,"wreck depth");
-        reefShadow.build(water.env.c_str(),"#define SHADOW_PASS",coralVS,coralFS,"wreck shadow");
+        kit.fine=78;
+        hulk.build(water.env.c_str(),"",hulkVS,hulkFS,"wreck");
+        cast.build(water.env.c_str(),"#define SHADOW_PASS",hulkVS,hulkFS,"wreck shadow");
         cam.aspect=float(w)/h;
         cam.fovy=fitFov(48,cam.aspect);
         cam.far=60;
@@ -584,10 +585,14 @@ public:
             Wreck b(world,4242);
             b.ship();
             b.scatter();
-            int solid=b.indices.size();
+            Camera c=cam;
+            place(0,c);
+            ship=nearFirst(b,c.pos);
+            const int first=b.indices.size();
             b.terrain(ground,-46,46,-9,42,150,130);
-            reefVAO=b.upload();
-            wreckPart={0,solid}; sandPart={solid,int(b.indices.size())-solid};
+            sand={first,int(b.indices.size())-first};
+            occlude(b,world);
+            vao=b.upload();
             hull=b.hull;
 #ifdef REEF_TEST
             fprintf(stderr,"Wreck: %zu vertices, %zu triangles\n",b.vertices.size(),b.indices.size()/3);
@@ -597,6 +602,7 @@ public:
         for(float x:{-5.f,-2.6f,0.f,2.6f,5.f}) feature({x,1.5f,-.2f},.35f,.5f);   // inside
         feature({.8f,3.9f,0},.35f,.9f); feature({6.9f,3.f,0},.8f,.8f); feature({-7.f,3.f,0},1.f,.8f);
         feature({-2.f,2.8f,-2.4f},.4f,.5f); feature({3.5f,2.6f,-2.6f},.5f,.6f); feature({-1.9f,2.2f,2.2f},.4f,.4f);
+        feature({-5.f,.9f,-3.7f},.3f,.4f); feature({-.4f,.9f,-3.9f},.3f,.4f); feature({4.6f,.9f,-3.7f},.3f,.4f); // outside
         // Along the near side, in through the frames, the length of the hold,
         // out by the hole in the planking and back over the rail.
         for(V p:{V{-6.6f,1.2f,-3.1f},V{-4.2f,1.f,-3.3f},V{-1.6f,1.2f,-3.2f},V{.8f,1.6f,-2.9f},V{2.6f,1.8f,-1.6f},V{2.2f,1.5f,-.2f},V{.2f,1.3f,.2f},
@@ -647,7 +653,7 @@ public:
             }
         };
         silver.speed=.30f; silver.space=1.35f; silver.sight=5; silver.align=.9f; silver.cohere=.25f;
-        fill(silver,4,some(1100),.09f,.115f,.07f,[]{Gait g; g.coast=.5f; g.idle=1.2f; return g;}(),
+        fill(silver,4,some(620),.135f,.175f,.08f,[]{Gait g; g.coast=.5f; g.idle=1.2f; return g;}(),
              [&](int) {V d=rnd.onSphere()*rnd(.2f,1); return cloud(0)+V{d.x*2.5f,d.y*1.f,d.z*1.2f};});
         snappers.speed=.42f; snappers.space=.95f; snappers.sight=4; snappers.align=.9f; snappers.cohere=.3f;
         fill(snappers,3,some(54),.24f,.30f,.09f,[]{Gait g; g.coast=.55f; g.lean=.3f; return g;}(),
@@ -663,6 +669,12 @@ public:
         glDepthFunc(GL_LESS);
 #ifdef __GLIBC__
         malloc_trim(0);
+#endif
+#ifdef REEF_TEST
+        routes("Shipwreck",world,cam,step,[&]{advance(simulated);},[&](double) {place(simulated,cam);},[&](auto f) {
+            for(auto& r:residents) f(r.s);
+            for(auto* shoal:{&silver,&snappers,&spades}) for(auto& s:shoal->fish) f(s);
+        });
 #endif
     }
     void setNight(bool dark,bool instant=false) {
@@ -686,6 +698,10 @@ public:
             V side=unit(cross(s.fwd,{0,1,0}));
             cam.look(s.p-side*(s.size*1.7f)+V{0,s.size*.15f,0},s.p);
         }
+        if(const char* e=getenv("SHIPCAM")) { // "x y z" of the eye, then of what it looks at
+            V a,b;
+            if(sscanf(e,"%f %f %f %f %f %f",&a.x,&a.y,&a.z,&b.x,&b.y,&b.z)==6) cam.look(a,b);
+        }
 #endif
         V sun=water.sunWater();
         shadow.aim(sun,{0,seabed+1.5f,4},15,11,22);
@@ -701,16 +717,20 @@ public:
         frame.upload();
 
         kit.begin(cam,pipe.H);
-        for(auto& r:residents) kit.add(r.s.species,r.s.instance(ahead));
-        for(auto* shoal:{&silver,&snappers,&spades}) for(auto& s:shoal->fish) kit.add(s.species,s.instance(ahead));
+        // Nearest first, so that fish behind others cost next to nothing.
+        order.clear();
+        for(auto& r:residents) order.push_back(&r.s);
+        for(auto* shoal:{&silver,&snappers,&spades}) for(auto& s:shoal->fish) order.push_back(&s);
+        std::sort(order.begin(),order.end(),[&](auto* a,auto* b) {return dot(a->p-b->p,cam.fwd)<0;});
+        for(auto* s:order) kit.add(s->species,s->instance(ahead));
         kit.upload();
 
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
         if(shadow.beginStatic()) {
-            reefShadow.use();
-            glBindVertexArray(reefVAO);
-            wreckPart.draw(); sandPart.draw();
+            cast.use();
+            glBindVertexArray(vao);
+            ship.solid.draw(); ship.thin.draw(); sand.draw();
         }
         shadow.beginDynamic();
         kit.draw(true);
@@ -719,19 +739,14 @@ public:
         pipe.beginScene();
         kit.draw(false);
         GPU_MARK("fish");
-        // Timbers cross in front of each other, so settle first what is hidden.
-        glBindVertexArray(reefVAO);
-        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
-        reefDepth.use();
-        wreckPart.draw();
-        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
-        GPU_MARK("depth");
-        glDepthFunc(GL_LEQUAL);
-        reefShader.use();
-        wreckPart.draw();
-        glDepthFunc(GL_LESS);
+        glBindVertexArray(vao);
+        hulk.use();
+        glEnable(GL_CULL_FACE);
+        ship.solid.draw();
+        glDisable(GL_CULL_FACE);
+        ship.thin.draw();
         GPU_MARK("wreck");
-        sandPart.draw();
+        sand.draw();
         GPU_MARK("sand");
         water.drawBackground(pipe);
         GPU_MARK("background");
@@ -740,12 +755,12 @@ public:
         pipe.volume(water.volume);
         GPU_MARK("shafts");
         Grade g;
-        g.exposure=lerpf(1.05f,4.6f,night);
+        g.exposure=exposure(1.08f,6.2f,night);
         g.bloom=lerpf(.05f,.08f,night);
-        g.vignette=.32f;
+        g.vignette=.24f;
         g.saturation=lerpf(1.06f,.82f,night);
         g.tint=V{1.08f,.99f,.95f};
-        g.contrast=1.05f;
+        g.contrast=1.08f;
         pipe.present(g,t);
         GPU_MARK("present");
     }

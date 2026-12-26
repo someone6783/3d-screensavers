@@ -2,6 +2,9 @@
 // A shallow tidal lagoon. Prop roots frame a bright channel. The snappers
 // shelter on the far side of the roots when a barracuda passes through.
 #include "water.hpp"
+#ifdef REEF_TEST
+#include "check.hpp"
+#endif
 
 namespace mangrove {
 
@@ -222,7 +225,19 @@ struct Lagoon:PropMesh {
             return lerpf(radius,tip,t)+radius*(.26f*ease((t-.82f)/.18f)-.13f*sinf(t*pi));
         };
         auto at=[=](float t){return mix(mix(start,bend,t),mix(bend,end,t),t);};
+        const size_t first=vertices.size();
         tube(start,bend,end,thickness,near?14:8,near?13:7,wood,1,0,0,rng(0,tau));
+        // Cut off level with the water, where the reflection takes over: what
+        // stands above slides down its own line to the surface.
+        const size_t across=(near?13:7)+1;
+        for(size_t j=0;j<across;++j) {
+            size_t k=first+j;
+            while(k+across<vertices.size() && vertices[k+across].p.y>0) k+=across;
+            const V a=vertices[k].p,b=vertices[k+across].p;
+            if(a.y<=0 || b.y>0) continue;
+            const V edge=mix(a,b,a.y/(a.y-b.y));
+            for(size_t i=first+j;i<=k;i+=across) vertices[i].p=edge;
+        }
         if(!near) return;
         V a=start;
         for(int i=1;i<=6;++i) {
@@ -267,6 +282,7 @@ struct Lagoon:PropMesh {
             V knee=mix(trunk,base,rng(.83f,1.25f))+ring(yaw+i)*.20f;
             knee.y=-rng(.12f,1.17f);
             float radius=rng(.072f,.171f);
+            start.y=.20f+1.5f*radius;
             root(start,knee,base,radius,radius*rng(.32f,.68f),near);
             if(near && i%2==0) {
                 world.features.push_back({{base.x,-1.2f,base.z},radius+.07f,.94f});
@@ -333,6 +349,7 @@ struct Nursery {
         float hold=0,blocked=0,retreat=0;
     };
     std::vector<Bearing> bearings;
+    std::vector<Headway> watch;    // one for each resident
     static constexpr float step=1.f/60;
     void layout(float aspect) {
         cam.aspect=aspect; cam.fovy=fitFov(48,aspect); cam.far=32;
@@ -388,9 +405,9 @@ struct Nursery {
             s.goal={lane*half,0,0};
             residents.push_back(e);
         }
-        bearings.resize(residents.size());
+        bearings.resize(residents.size()); watch.resize(residents.size());
         for(size_t i=0;i<residents.size();++i) bearings[i].safe=residents[i].s.p;
-        school.speed=.276f; school.space=1.14f;
+        school.speed=.276f; school.space=1.34f; school.part=2.3f; school.body=.2f; school.rescue=true;
         int count=std::clamp(int(12+9*half),23,78);
         before.resize(count);
         for(int i=0;i<count;++i) {
@@ -411,13 +428,15 @@ struct Nursery {
     // In a tight turn keep room for the tip of the swept caudal fin.
     // Slide the last step onto the tangent, falling back to the previous
     // position in a crevice where several roots meet.
-    void pass(Swimmer& s,V old) const {
+    void pass(Swimmer& s,V old,bool leaving) const {
+        if(leaving) {world.settle(s,step); return;}
         float room=.69f*s.size+.014f;
         V n;
         float gap=world.at(s.p,&n)-room;
         if(gap<0) {
-            s.p=s.p-n*gap;
-            if(world.at(s.p)<room-.003f) s.p=old;
+            s.p=s.p+n*std::min(-gap,.012f);
+            const float now=world.at(s.p);
+            if(now<room-.003f && now<=world.at(old)+1e-4f) s.p=old;
         }
     }
     // A full-grown visitor needs a wider turning circle than the juveniles.
@@ -466,9 +485,12 @@ struct Nursery {
             for(auto& other:residents) if(&other!=&e) wish=wish+giveWay(s,other.s,.435f);
             if(s.species==0) wish.y+=(-.454f-s.p.y)*.66f;
             V old=s.p;
-            s.steer(turnAway(s,world.guide(s,wish,step),course),step);
+            // One that has got nowhere for a while is led out of its pocket.
+            if(watch[i].check(world,s,simulated,e.doing==Explorer::Rest,e.speed,wish)) s.goalTime=simulated;
+            const bool leaving=watch[i].leaving();
+            s.steer(leaving?wish:turnAway(s,world.guide(s,wish,step),course),step);
             s.move(step); s.animate(step);
-            pass(s,old);
+            pass(s,old,leaving);
             // If two roots wedge the turning circle, retrace the approach
             // into open water before picking another destination.
             if(length(s.p-old)<step*length(s.v)*.19f) course.blocked+=step;
@@ -492,7 +514,7 @@ struct Nursery {
             V pull=mul(centre-s.p,{.25f,.65f,.38f});
             return drift+pull+unit(d)*(s.fear*1.45f);
         });
-        for(size_t i=0;i<before.size();++i) pass(school.fish[i],before[i]);
+        for(size_t i=0;i<before.size();++i) pass(school.fish[i],before[i],school.leaving(i));
         simulated+=step;
     }
 };
@@ -537,6 +559,10 @@ public:
 #ifdef REEF_TEST
         fprintf(stderr,"Mangrove: %zu triangles, %zu residents, %zu snappers\n",
                 mesh.indices.size()/3,lagoon.residents.size(),lagoon.school.fish.size());
+        routes("Mangrove",lagoon.world,lagoon.cam,lagoon.step,[&]{lagoon.advance();},[&](double t) {lagoon.view(t);},[&](auto f) {
+            for(auto& e:lagoon.residents) f(e.s);
+            for(auto& s:lagoon.school.fish) f(s);
+        });
 #endif
     }
     void setScale(float s) {
@@ -583,7 +609,7 @@ public:
         water.drawParticles(pipe,2800);
         pipe.volume(water.volume);
         Grade g;
-        g.exposure=lerpf(1.17f,4.28f,night);
+        g.exposure=exposure(1.17f,4.28f,night);
         g.bloom=lerpf(.065f,.108f,night);
         g.saturation=lerpf(1.12f,.89f,night);
         g.tint={1.036f,1.f,.97f}; g.contrast=1.053f;

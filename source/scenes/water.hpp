@@ -105,10 +105,15 @@ void main() {
 )glsl";
 
 // Suspended particles in a box that wraps around the camera. Up to six
-// moving sources make plankton glow at night (user[1..6], w = radius):
+// moving sources make plankton glow at night (user[1..6], w = radius; a
+// scene that uses those for more says which ones with GLOW_SLOT):
 // instances past snowCount are dinoflagellates in a world-fixed box that
 // wraps around each source, so they flash as a fish swims through them.
 constexpr auto waterSnowVS=R"glsl(
+#ifndef GLOW_SLOT
+#define GLOW_SLOTS 6
+#define GLOW_SLOT(i) (i+1)
+#endif
 uniform int snowCount;
 uniform int glowCount;
 out vec2 vQuad;
@@ -117,21 +122,21 @@ void main() {
     vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
     vQuad=q;
     if(gl_InstanceID>=snowCount) {
-        int k=gl_InstanceID-snowCount, src=1+k/glowCount;
+        int k=gl_InstanceID-snowCount, source=k/glowCount;
         float id=float(k);
-        vec4 S=user[src];
+        vec4 S=source<GLOW_SLOTS?user[GLOW_SLOT(source)]:vec4(0.);
         vec3 h=vec3(hash11(id*.917+.31),hash11(id*1.13+.57),hash11(id*.371+.93));
         vec3 box=vec3(S.w*2.);
+        if(S.w<=0. || NIGHT<.01) {vColor=vec3(0.); gl_Position=vec4(2.,2.,2.,1.); return;}
         vec3 p=S.xyz+mod(h*box*7.-S.xyz+box*.5,box)-box*.5;
         p.y=min(p.y,SURFACE-.03);
         vec3 o=p-S.xyz;
         float g=sat(1.-dot(o,o)/(S.w*S.w));
-        float flick=pow(.5+.5*sin(TIME*(5.+4.*h.x)+id*2.3),6.);
+        float flick=pow(.5+.5*sin(TIME*rate(5.+4.*h.x)+id*2.3),6.);
         float dist=length(p-camPos.xyz);
         float size=SNOW_SIZE*.8;
         float r=max(size,dist*TANFOV*2./clipInfo.w*1.25);
         vColor=vec3(.2,.8,1.)*g*g*g*flick*60.*(size*size/(r*r))*exp(-SIGMA*dist)*NIGHT;
-        if(S.w<=0. || NIGHT<.01) r=0.;
         gl_Position=viewProj*vec4(p+(camRight.xyz*q.x+camUp.xyz*q.y)*r,1.);
         return;
     }
@@ -139,7 +144,7 @@ void main() {
     vec3 h=vec3(hash11(id*.731+.13),hash11(id*1.37+.71),hash11(id*.293+.37));
     float h4=hash11(id*2.11+.5);
     vec3 box=SNOW_BOX;
-    vec3 drift3=SNOW_DRIFT*TIME+vec3(sin(TIME*.3+id),cos(TIME*.23+id*1.3),sin(TIME*.19+id*.7))*.05;
+    vec3 drift3=loops(SNOW_DRIFT,SNOW_BOX)*TIME+vec3(sin(TIME*.3+id),cos(TIME*.23+id*1.3),sin(TIME*.19+id*.7))*.05;
     vec3 p=camPos.xyz+mod(h*box+drift3-camPos.xyz+box*.5,box)-box*.5;
     p.y=min(p.y,SURFACE-.03);
     float dist=length(p-camPos.xyz);
@@ -153,10 +158,11 @@ void main() {
     vec3 lit=sunLight(p)*shadowAt(p,.003)*phase*.5+ambientLight(vec3(0,1,0),p)*.6;
     lit*=SNOW_TINT;
     float glow=0.;
-    for(int i=1;i<=6;++i) {
-        if(user[i].w<=0.) continue;
-        vec3 o=p-user[i].xyz;
-        float k=sat(1.-dot(o,o)/(user[i].w*user[i].w));
+    for(int i=0;i<GLOW_SLOTS;++i) {
+        vec4 S=user[GLOW_SLOT(i)];
+        if(S.w<=0.) continue;
+        vec3 o=p-S.xyz;
+        float k=sat(1.-dot(o,o)/(S.w*S.w));
         glow+=k*k;
     }
     glow*=step(.55,h4+h.x*.3)*(.6+.4*sin(TIME*9.+id));
@@ -287,11 +293,10 @@ struct Water {
         return unit({a.x/h*sinT,cosT,a.z/h*sinT});
     }
     void drift(FrameUniforms& f,double t,float speed=1) const {
-        // The texture repeats every 1, but the shaders scale these offsets by
-        // tenths (.3, .6, 1.3, 2.1). Wrapping at 10 keeps every one of them
-        // whole; wrapping at 1 made the light jump.
-        const double rate[4]={.013,.007,-.009,.011};
-        for(int i=0;i<4;++i) f.d.drift[i]=float(fmod(t*speed*rate[i],10.));
+        // Shaders scale these by factors with two decimals, so a hundred tiles
+        // is the shortest way that brings every one of them back to the start.
+        const double rates[]={.013,.007,-.009,.011};
+        for(int i=0;i<4;++i) f.d.drift[i]=float(fmod(t*speed*rates[i],100.));
     }
     // Call after the opaque geometry: only the water still in view is shaded.
     void drawBackground(const Pipeline& p) const {

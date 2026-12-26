@@ -263,6 +263,59 @@ struct Explorer {
     }
 };
 
+// Notices a fish that is getting nowhere, usually wedged between two things,
+// and takes it out towards where there is more room.
+struct Headway {
+    V from{},way{};
+    double since=0,until=0;
+    int tries=0;
+    // Call every step with the velocity the fish wants. Returns true once it is
+    // out and should choose somewhere new to go. While it is leaving, don't put
+    // the result through World::guide: between two walls every way looks shut to
+    // it. World::settle still keeps the body out of what is there.
+    bool leaving() const {return until>0;}
+    bool check(const World& w,Swimmer& s,double t,bool resting,float speed,V& want) {
+        if(t<until) {want=way*speed; s.detour=0; return false;}
+        if(until>0) {until=0; from=s.p; since=t; return true;}
+        if(resting || length(s.p-from)>.4f*s.size) {
+            if(!resting && t-since<4) tries=0;
+            from=s.p; since=t;
+        }
+        if(t-since<8) return false;
+        const V last=way;
+        const float need=.03f+s.size*s.girth, here=std::min(w.at(s.p),need), pace=.05f+.05f*s.size, far=3+s.size;
+        float best=-1e9f,go=0;
+        for(int i=0;i<36;++i) {
+            float a=i*tau/12+s.seed*tau+tries*.21f, b=i<12?.05f:i<24?.65f:-.55f;
+            V d={cosf(a)*cosf(b),sinf(b),sinf(a)*cosf(b)};
+            // Along this way, how soon is there room, and how far does it go on?
+            float out=0,open=0;
+            for(int k=1;k<=24;++k) {
+                out=k*pace;
+                float room=w.at(s.p+d*out);
+                if(room>=need) {open=1+w.clear(s.p+d*out,d,need-.01f,far); break;}
+                if(room<here-.02f-.1f*need) break;
+            }
+            float score=open-(open>0?.8f*out:0.f)+.3f*dot(d,s.fwd);
+            if(tries) score-=1.5f*std::max(0.f,dot(d,last));
+            if(score>best) {best=score; way=d; go=out+std::max(0.f,open-1);}
+        }
+        tries=std::min(tries+1,4);
+        until=t+pi/std::max(s.maxTurn,.3f)*.6f+std::min(go,2+s.size)/std::max(speed,.05f);
+        return false;
+    }
+};
+
+// From the nearest point along the body of one fish to that of another.
+inline V bodyGap(const Swimmer& s,const Swimmer& o) {
+    const V a=s.p-s.fwd*(s.size*.42f),b=o.p-o.fwd*(o.size*.42f),u=s.fwd*(s.size*.76f),v=o.fwd*(o.size*.76f),w=a-b;
+    const float uu=dot(u,u),uv=dot(u,v),vv=dot(v,v),uw=dot(u,w),vw=dot(v,w),k=uu*vv-uv*uv;
+    float p=k>1e-5f?sat((uv*vw-vv*uw)/k):0;
+    const float q=sat((uv*p+vw)/vv);
+    p=sat((uv*q-uw)/uu);
+    return b+v*q-a-u*p;
+}
+
 // Fish that swim together by watching the few nearest to them. A fright spreads
 // from fish to fish as each reacts to its neighbours.
 struct Shoal {
@@ -272,12 +325,16 @@ struct Shoal {
     float speed=.5f;
     float align=1.1f,cohere=.55f,part=1.5f;
     std::function<V(V)> flow; // moving water: fish swim through it and drift with it
+    bool rescue=false;   // lead out any that get caught among narrow scenery
+    float body=0;        // how near bodies may come before they are eased apart, body lengths
     static constexpr int most=7;
 private:
     std::vector<V> p0,v0;
     std::vector<float> fear0;
     std::vector<std::array<int,most>> mates;
     std::vector<int> head,next;
+    std::vector<Headway> watch;
+    double clock=0;
     unsigned turn=0;
     static constexpr int mask=2047;
     static unsigned key(int x,int y,int z) {
@@ -308,6 +365,7 @@ private:
     }
     static float sq(float x) {return x*x;}
 public:
+    bool leaving(size_t i) const {return i<watch.size() && watch[i].leaving();}
     // extra(fish, index) adds what the scene wants: somewhere to go, things to flee.
     // The result is guided round the world's obstacles.
     template<class F> void step(const World& w,float dt,F extra) {
@@ -324,7 +382,8 @@ public:
             unsigned k=key(int(floorf(p0[i].x/range)),int(floorf(p0[i].y/range)),int(floorf(p0[i].z/range)));
             next[i]=head[k]; head[k]=int(i);
         }
-        ++turn;
+        ++turn; clock+=dt;
+        if(rescue) watch.resize(n);
         for(size_t i=0;i<n;++i) {
             // Neighbours are looked up in turn, each fish's six times a second.
             if(first || (i+turn)%10==0) meet(i,range);
@@ -348,8 +407,18 @@ public:
             if(l>top) desired=desired*(top/l);
             else if(l<low) desired=(l>1e-4f?desired*(low/l):s.fwd*low);
             V drift=flow?flow(s.p):V{};
-            desired=w.guide(s,desired+drift,dt)-drift;
-            s.steer(desired,dt); s.move(dt); s.p=s.p+drift*dt; w.settle(s,dt); s.animate(dt);
+            if(rescue) watch[i].check(w,s,clock,false,speed,desired);
+            if(!rescue || !watch[i].leaving()) desired=w.guide(s,desired+drift,dt)-drift;
+            s.steer(desired,dt); s.move(dt); s.p=s.p+drift*dt;
+            if(body>0) for(int j:mates[i]) {
+                if(j<0) break;
+                const Swimmer& o=fish[j]; const V to=o.p-s.p;
+                const float need=body*.5f*(s.size+o.size);
+                if(dot(to,to)>sq(.9f*std::max(s.size,o.size))) continue;
+                const V d=bodyGap(s,o); const float l=length(d);
+                if(l<need) s.p=s.p-(l>.1f*need?d*(1/l):V{0,i<size_t(j)?-1.f:1.f,0})*std::min(.6f*speed*dt,.12f*(need-l));
+            }
+            w.settle(s,dt); s.animate(dt);
         }
     }
 };

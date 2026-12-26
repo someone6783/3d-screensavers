@@ -654,7 +654,7 @@ class Scene {
     static constexpr float step=1.f/60;
     // Glides slowly through a clearing among the stipes.
     void place(double t,Camera& c) const {
-        float ft=float(t);
+        const double ft=t;
         V eye={3.6f*sinf(ft*.013f)+1.3f*sinf(ft*.031f+1),-6.3f+.4f*sinf(ft*.017f),-.4f+1.6f*sinf(ft*.009f+2)};
         float yaw=.16f*sinf(ft*.011f+.5f)+.22f*sinf(ft*.0047f);
         float pitch=.07f+.04f*sinf(ft*.019f);
@@ -662,7 +662,7 @@ class Scene {
     }
     // The swell that sways the kelp carries the fish with it.
     static V surge(V p,double t) {
-        float w=sat((p.y+9)/9), x=float(t);
+        const float w=sat((p.y+9)/9); const double x=t;
         return V{.62f*sinf(x*.42f+.8f+p.x*.03f)+.18f*sinf(x*.97f+3+p.z*.05f),0,
                  .30f*sinf(x*.33f+1.9f+p.x*.04f)+.10f*cosf(x*.81f+5)}*(w*w);
     }
@@ -694,7 +694,7 @@ class Scene {
         Camera c=cam;
         place(t,c);
         for(auto& r:residents) live(r,t,c);
-        float ft=float(t);
+        const double ft=t;
         auto herd=[&](Shoal& shoal,V centre,V radius,float mill) {
             shoal.step(world,step,[&](Swimmer& s,size_t) {
                 V rel=s.p-centre;
@@ -917,7 +917,7 @@ public:
         pipe.volume(water.volume);
         GPU_MARK("shafts");
         Grade g;
-        g.exposure=lerpf(1.15f,4.6f,night);
+        g.exposure=exposure(1.15f,4.6f,night);
         g.bloom=lerpf(.05f,.08f,night);
         g.vignette=.34f;
         g.saturation=lerpf(1.1f,.8f,night);

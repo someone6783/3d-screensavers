@@ -32,6 +32,8 @@ clean:
 	rm -f build/light build/light.bin build/test build/test3d build/testtank build/testpond \
 	      build/testocean build/testkelp build/testabyss build/teststream \
 	      build/testwreck build/testmanta build/testmangrove \
+	      build/testamazon build/testseamount build/testcenote build/testeels build/testice \
+	      build/testcichlid build/testseagrass build/testruins build/testwall build/testjetty \
 	      build/win/*.rc build/win/*.res.o
 .PHONY: all clean tank pond
 
@@ -64,7 +66,7 @@ build/testpond: $(POND)
 	$(CXX) $(POND_FLAGS) -DREEF_TEST main.cpp pond/assets.S -o $@ $(LIBS)
 
 # Procedural scenes. Each is a single header in scenes/ and needs no artwork.
-SCENE_COMMON = main.cpp gl.hpp pace.hpp 3d/mesh.hpp scenes/engine.hpp scenes/fishkit.hpp scenes/navigate.hpp scenes/water.hpp scenes/coral.hpp scenes/assets.S build/light.bin
+SCENE_COMMON = main.cpp gl.hpp pace.hpp 3d/mesh.hpp scenes/engine.hpp scenes/fishkit.hpp scenes/navigate.hpp scenes/water.hpp scenes/coral.hpp scenes/check.hpp scenes/assets.S build/light.bin
 SCENE_FLAGS = $(FLAGS) -DREEF_3D
 SCENE_TARGETS =
 
@@ -83,13 +85,24 @@ $(eval $(call scene,KelpForest,kelp,Kelp Forest))
 $(eval $(call scene,DeepSea,abyss,Deep Sea))
 $(eval $(call scene,TroutStream,stream,Trout Stream))
 $(eval $(call scene,Shipwreck,wreck,Shipwreck))
+../Shipwreck ../Shipwreck-Night build/testwreck: scenes/salvage.hpp
 $(eval $(call scene,MantaReef,manta,Manta Reef))
 $(eval $(call scene,Mangrove,mangrove,Mangrove))
+$(eval $(call scene,FloodedForest,amazon,Flooded Forest))
+$(eval $(call scene,Seamount,seamount,Seamount))
+$(eval $(call scene,Cenote,cenote,Cenote))
+$(eval $(call scene,GardenEels,eels,Garden Eels))
+$(eval $(call scene,UnderIce,ice,Under the Ice))
+$(eval $(call scene,CichlidLake,cichlid,Cichlid Lake))
+$(eval $(call scene,SeagrassMeadow,seagrass,Seagrass Meadow))
+$(eval $(call scene,SunkenCity,ruins,Sunken City))
+$(eval $(call scene,CoralWall,wall,Coral Wall))
+$(eval $(call scene,Jetty,jetty,Jetty))
 
 scenes: $(SCENE_TARGETS)
 .PHONY: scenes
 
-# Windows screensavers (.scr) for the ten fish scenes, cross-compiled with
+# Windows screensavers (.scr) for the fish scenes, cross-compiled with
 # MinGW-w64 (sudo apt install g++-mingw-w64-x86-64). The Windows front end is
 # win32/saver.cpp; the scenes are shared with Linux.
 WIN_CXX = x86_64-w64-mingw32-g++
@@ -119,9 +132,19 @@ $(eval $(call winsaver,OpenOcean,Open Ocean,-DSCENE_FILE='"scenes/ocean.hpp"',sc
 $(eval $(call winsaver,KelpForest,Kelp Forest,-DSCENE_FILE='"scenes/kelp.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/kelp.hpp))
 $(eval $(call winsaver,DeepSea,Deep Sea,-DSCENE_FILE='"scenes/abyss.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/abyss.hpp))
 $(eval $(call winsaver,TroutStream,Trout Stream,-DSCENE_FILE='"scenes/stream.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/stream.hpp))
-$(eval $(call winsaver,Shipwreck,Shipwreck,-DSCENE_FILE='"scenes/wreck.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/wreck.hpp))
+$(eval $(call winsaver,Shipwreck,Shipwreck,-DSCENE_FILE='"scenes/wreck.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/salvage.hpp scenes/wreck.hpp))
 $(eval $(call winsaver,MantaReef,Manta Reef,-DSCENE_FILE='"scenes/manta.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/manta.hpp))
 $(eval $(call winsaver,Mangrove,Mangrove,-DSCENE_FILE='"scenes/mangrove.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/mangrove.hpp))
+$(eval $(call winsaver,FloodedForest,Flooded Forest,-DSCENE_FILE='"scenes/amazon.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/amazon.hpp))
+$(eval $(call winsaver,Seamount,Seamount,-DSCENE_FILE='"scenes/seamount.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/seamount.hpp))
+$(eval $(call winsaver,Cenote,Cenote,-DSCENE_FILE='"scenes/cenote.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/cenote.hpp))
+$(eval $(call winsaver,GardenEels,Garden Eels,-DSCENE_FILE='"scenes/eels.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/eels.hpp))
+$(eval $(call winsaver,UnderIce,Under the Ice,-DSCENE_FILE='"scenes/ice.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/ice.hpp))
+$(eval $(call winsaver,CichlidLake,Cichlid Lake,-DSCENE_FILE='"scenes/cichlid.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/cichlid.hpp))
+$(eval $(call winsaver,SeagrassMeadow,Seagrass Meadow,-DSCENE_FILE='"scenes/seagrass.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/seagrass.hpp))
+$(eval $(call winsaver,SunkenCity,Sunken City,-DSCENE_FILE='"scenes/ruins.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/ruins.hpp))
+$(eval $(call winsaver,CoralWall,Coral Wall,-DSCENE_FILE='"scenes/wall.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/wall.hpp))
+$(eval $(call winsaver,Jetty,Jetty,-DSCENE_FILE='"scenes/jetty.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/jetty.hpp))
 
 windows: $(WIN_TARGETS)
 .PHONY: windows

@@ -150,7 +150,7 @@ void main() {
     vec3 h=vec3(hash11(id*.731+.13),hash11(id*1.37+.71),hash11(id*.293+.37));
     float h4=hash11(id*2.11+.5);
     const vec3 box=vec3(22.,12.,22.);
-    vec3 drift=vec3(.010,-.028,.004)*TIME*(.6+.8*h4)
+    vec3 drift=loops(vec3(.010,-.028,.004)*(.6+.8*h4),box)*TIME
               +vec3(sin(TIME*.19+id),.5*sin(TIME*.13+id*.7),cos(TIME*.15+id*1.3))*.04;
     vec3 p=camPos.xyz+mod(h*box+drift-camPos.xyz+box*.5,box)-box*.5;
     float dist=length(p-camPos.xyz);
@@ -395,7 +395,7 @@ void main() {
         float row=smoothstep(.055,.025,du)*smoothstep(.04,.14,vv)*smoothstep(.95,.82,vv);
         float id=floor(u*8.+.5);
         float beat=pow(.5+.5*sin(vv*85.-TIME*10.+id*1.7),3.);
-        vec3 rainbow=thinFilm(vv*3.5-TIME*.9+u*2.+id*.3);
+        vec3 rainbow=thinFilm(vv*3.5-TIME*.8999866+u*2.+id*.3);
         if(vMat==1) {tissue=vec3(.9,.55,.35); alpha=.22;}
         else {tissue=vec3(.75,.82,.95); alpha=.05+.3*rim+.35*row;}
         float lum=dot(light,vec3(.3,.5,.2));
@@ -902,7 +902,7 @@ class Scene {
         ++n;
     }
     static void place(double t,Camera& c) {
-        float ft=float(t);
+        const double ft=t;
         V eye={1.6f*sinf(ft*.017f)+.6f*sinf(ft*.041f),1.5f+.3f*sinf(ft*.023f),-.5f+.8f*sinf(ft*.013f)};
         float yaw=.2f*sinf(ft*.012f+.5f)+.1f*sinf(ft*.029f);
         float pitch=-.03f+.04f*sinf(ft*.02f);
@@ -943,7 +943,7 @@ class Scene {
     }
     static float sq(float x) {return x*x;}
     void shoals(double t,const Camera& c) {
-        float ft=float(t);
+        const double ft=t;
         auto herd=[&](Shoal& shoal,V centre,V radius,float stir) {
             shoal.step(world,step,[&](Swimmer& s,size_t) {
                 V rel=s.p-centre;
@@ -971,7 +971,8 @@ class Scene {
     }
     void drift(Jelly& j,float dt,double t) {
         j.phase+=dt*j.rate;
-        float f=j.phase-floorf(j.phase);
+        j.phase-=floorf(j.phase);
+        float f=j.phase;
         float c=ease(f/.22f)*(1-ease((f-.22f)/.6f));
         j.pulse=c;
         // Tilt slowly towards a wandering aim, back towards the middle when far out.
@@ -988,19 +989,19 @@ class Scene {
         // The water carries it round rocks and bones.
         V n; float gap=world.at(j.p-j.axis*(j.size*.8f),&n)-j.size*2.f;
         if(gap<0) j.p=j.p+n*(-gap*.8f*dt);
-        if(j.kind==0) j.glow=.35+.65f*powf(.5f+.5f*sinf(float(t)*.21f+j.seed*20),4.f);
-        else j.glow=.5f+.5f*sinf(float(t)*.3f+j.seed*10);
+        if(j.kind==0) j.glow=.35+.65f*powf(.5f+.5f*sinf(t*.21f+j.seed*20),4.f);
+        else j.glow=.5f+.5f*sinf(t*.3f+j.seed*10);
     }
     void advance(double t) {
         Camera c=cam;
         place(t,c);
         for(auto& a:anglers) {
             live(a,anglers,t,c,{},2.6f);
-            a.s.glow=.55f+.3f*sinf(float(t)*.9f+a.s.seed*7)+.15f*sinf(float(t)*2.3f+a.s.seed*3);
+            a.s.glow=.55f+.3f*sinf(t*.9f+a.s.seed*7)+.15f*sinf(t*2.3f+a.s.seed*3);
         }
         for(size_t i=0;i<vipers.size();++i) {
             live(vipers[i],vipers,t,c,lunge(i,t),3.2f);
-            vipers[i].s.glow=.4f+.2f*sinf(float(t)*.5f+vipers[i].s.seed*9);
+            vipers[i].s.glow=.4f+.2f*sinf(t*.5f+vipers[i].s.seed*9);
         }
         shoals(t,c);
         for(auto& j:jellies) drift(j,step,t);
@@ -1251,7 +1252,7 @@ public:
         pipe.volume(glow,false);
         GPU_MARK("glow");
         Grade g;
-        g.exposure=lerpf(4.6f,4.4f,night);
+        g.exposure=exposure(4.6f,4.4f,night);
         g.bloom=.14f;
         g.vignette=.36f;
         g.saturation=1.1f;

@@ -509,7 +509,7 @@ class Scene {
     float night=0,target=0;
     static constexpr float step=1.f/60;
     void place(double t,Camera& c) const {
-        float ft=float(t);
+        const double ft=t;
         V eye={2.6f*sinf(ft*.019f)+.8f*sinf(ft*.043f+1),-8.6f+.5f*sinf(ft*.016f+2),-3.2f+.9f*sinf(ft*.012f)};
         V look={eye.x*.35f+.6f+.6f*sinf(ft*.011f+1),-6.95f+.35f*sinf(ft*.021f),8.5f};
         c.look(eye,look);
@@ -605,7 +605,7 @@ class Scene {
         if(client) {
             // A client to clean: along the belly, the gills and the wing roots.
             const Swimmer& b=client->e.s;
-            float ft=float(t)*.4f+s.seed*40;
+            const double ft=t*.4+s.seed*40;
             V right=cross(b.fwd,b.up), at=b.p+b.fwd*(client->half*(.1f+.22f*sinf(ft)))+right*(client->half*.38f*sinf(ft*.63f+2))-b.up*(client->half*.16f);
             want=(at-s.p)*2.2f+b.v;
             float l=length(want); if(l>1.5f) want=want*(1.5f/l);
@@ -630,13 +630,13 @@ class Scene {
             // Remoras ride just under the wing, trimming to stay there.
             const Manta& m=mantas[r.host]; const Swimmer& h=m.e.s;
             V right=cross(h.fwd,h.up);
-            float ft=float(t)+r.s.seed*30;
+            const double ft=t+r.s.seed*30;
             r.s.p=h.p+(h.fwd*(r.at.x+.03f*sinf(ft*.7f))+right*(r.at.z+.03f*sinf(ft*.43f))-h.up*(r.at.y+.012f*sinf(ft*1.1f)))*m.half;
             r.s.v=h.v; r.s.fwd=h.fwd; r.s.up=h.up;
             r.s.amp=.35f+.25f*m.flap; r.s.phase=fmodf(r.s.phase+step*tau*1.6f,tau*64);
             r.s.finPhase=fmodf(r.s.finPhase+step*7,tau*64); r.s.spread=.2f;
         }
-        float ft=float(t);
+        const double ft=t;
         auto wary=[&](Swimmer& s,V& go,float bold,V cover) {
             for(auto& m:mantas) {
                 const Swimmer& b=m.e.s;
@@ -812,7 +812,7 @@ public:
             if(i<int(mantas.size())) {
                 const Manta& m=mantas[i];
                 V right=cross(m.e.s.fwd,m.e.s.up);
-                frame.user(1+i,m.e.s.p-m.e.s.fwd*(m.half*.5f)+right*(m.half*.5f*sinf(float(t)*.7f+i)),m.half*.95f);
+                frame.user(1+i,m.e.s.p-m.e.s.fwd*(m.half*.5f)+right*(m.half*.5f*sinf(t*.7f+i)),m.half*.95f);
             } else frame.user(1+i,{0,0,0},0);
         }
         water.drift(frame,t);
@@ -862,7 +862,7 @@ public:
         pipe.volume(water.volume);
         GPU_MARK("shafts");
         Grade g;
-        g.exposure=lerpf(1.05f,4.6f,night);
+        g.exposure=exposure(1.05f,4.6f,night);
         g.bloom=lerpf(.055f,.08f,night);
         g.vignette=.32f;
         g.saturation=lerpf(1.06f,.82f,night);

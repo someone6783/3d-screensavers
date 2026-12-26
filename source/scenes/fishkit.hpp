@@ -541,6 +541,7 @@ void main() {
 struct FishKit {
     std::vector<Spec> specs;
     std::vector<FishBuilder::Parts> parts,simple;
+    float fine=48; // fish at least this many pixels long are drawn in full detail
     GLuint vao=0,inst=0;
     Shader main,shadow;
 private:
@@ -589,7 +590,7 @@ public:
         int k=2;
         if(view.sees(p,size*.75f)) {
             float d=std::max(.05f,dot(p-view.pos,view.fwd));
-            k=f.size*pixels/d<48?1:0;
+            k=f.size*pixels/d<fine?1:0;
         }
         lists[species][k].push_back(f);
     }

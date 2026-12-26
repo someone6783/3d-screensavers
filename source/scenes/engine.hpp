@@ -70,6 +70,18 @@ inline M4 ortho(float l,float r,float b,float t,float n,float f) {
     return o;
 }
 
+// The clock the shaders see. It starts again now and then, because a float
+// can't tell one frame from the next after a few days. A thousand turns of
+// a wave with one radian a second fit, so waves whose rate has at most three
+// decimals carry on without a jump.
+inline float loopTime(double t) {return float(fmod(t,2000*3.14159265358979323846));}
+// Sines of the time itself, exact however long the program has been running.
+inline float sinf(double x) {return float(std::sin(x));}
+inline float cosf(double x) {return float(std::cos(x));}
+// Between a day and a night exposure. The light fades evenly, so the exposure
+// has to rise late, or the picture would flare up halfway.
+inline float exposure(float day,float dark,float night) {return 1/((1-night)/day+night/dark);}
+
 // Uniform block shared by every program, std140 layout.
 struct FrameBlock {
     M4 viewProj, lightMat;
@@ -91,6 +103,8 @@ layout(std140) uniform Frame {
     vec4 user[12]; // scene specific
 };
 #define TIME camPos.w
+#define PERIOD 6283.185307 // TIME starts again after this long, see loopTime()
+#define smoothstep ramp    // the edges may be given in either order here
 #define NIGHT camFwd.w
 #define ASPECT camRight.w
 #define TANFOV camUp.w
@@ -103,6 +117,16 @@ uniform sampler2D sceneTex1;
 uniform sampler2D detailTex;
 const float PI=3.14159265;
 float sat(float x) {return clamp(x,0.,1.);}
+float ramp(float a,float b,float x) {x=clamp((x-a)/(b-a),0.,1.); return x*x*(3.-2.*x);}
+vec2 ramp(vec2 a,vec2 b,vec2 x) {x=clamp((x-a)/(b-a),0.,1.); return x*x*(3.-2.*x);}
+vec3 ramp(vec3 a,vec3 b,vec3 x) {x=clamp((x-a)/(b-a),0.,1.); return x*x*(3.-2.*x);}
+vec2 ramp(float a,float b,vec2 x) {return ramp(vec2(a),vec2(b),x);}
+vec3 ramp(float a,float b,vec3 x) {return ramp(vec3(a),vec3(b),x);}
+// Nothing may jump when TIME starts again. sin(TIME*w) is safe when w has at
+// most three decimals; these bring other rates to the nearest that is.
+float rate(float w) {return floor(w*100.+.5)*.01;}
+float loops(float perSecond) {return floor(perSecond*PERIOD+.5)/PERIOD;}
+vec3 loops(vec3 speed,vec3 box) {return floor(speed*PERIOD/box+.5)*box/PERIOD;}
 float hash11(float p) {p=fract(p*.1031); p*=p+33.33; p*=p+p; return fract(p);}
 float hash12(vec2 p) {vec3 q=fract(p.xyx*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z);}
 vec2 hash22(vec2 p) {vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973)); q+=dot(q,q.yzx+33.33); return fract((q.xx+q.yz)*q.zy);}
@@ -417,7 +441,7 @@ struct FrameUniforms {
     }
     void camera(const Camera& c,int w,int h,double t,float night) {
         d.viewProj=c.viewProj;
-        put(d.camPos,c.pos,float(fmod(t,4096.)));
+        put(d.camPos,c.pos,loopTime(t));
         put(d.camRight,c.right,c.aspect);
         put(d.camUp,c.up,tanf(c.fovy*.5f));
         put(d.camFwd,c.fwd,night);

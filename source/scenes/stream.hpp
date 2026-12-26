@@ -186,20 +186,20 @@ void main() {
     bool sink=gl_InstanceID>=floating;
     const float span=26.;
     float speed=sink?.28:.38;
-    float x=camPos.x+mod(h.x*span-speed*TIME-camPos.x+span*.5,span)-span*.5;
+    float x=camPos.x+mod(h.x*span-loops(speed/span)*span*TIME-camPos.x+span*.5,span)-span*.5;
     float z=mix(-1.6,6.5,h.y);
     vec3 c;
     vec3 a1,a2;
     float size=.035+.03*h4;
     if(!sink) {
-        float yaw=h.z*6.283+TIME*(.05+.1*h4)*(h.x>.5?1.:-1.);
+        float yaw=h.z*6.283+TIME*rate(.05+.1*h4)*(h.x>.5?1.:-1.);
         a1=vec3(cos(yaw),0.,sin(yaw)); a2=vec3(-sin(yaw),0.,cos(yaw));
         c=vec3(x,SURFACE-.008,z);
     } else {
-        float life=fract(h.z+TIME*.025*(.6+.8*h4));
+        float life=fract(h.z+TIME*loops(.025*(.6+.8*h4)));
         float y=mix(SURFACE-.1,-1.,life);
         c=vec3(x,y,z);
-        float t=TIME*(.6+h4)+id;
+        float t=TIME*rate(.6+h4)+id;
         a1=normalize(vec3(cos(t),sin(t*.7)*.6,sin(t)));
         a2=normalize(cross(a1,normalize(vec3(sin(t*.5),1.,cos(t*.8)))));
     }
@@ -248,7 +248,7 @@ void main() {
     float id=float(gl_InstanceID);
     vec3 h=vec3(hash11(id*.53+.2),hash11(id*.97+.6),hash11(id*1.71+.4));
     float h4=hash11(id*3.1+.8);
-    const float life=16.;
+    const float life=PERIOD/393.;
     float t=fract(TIME/life+h.x)*life;
     float x=camPos.x+7.-.4*t+h.y*1.5;
     float z=mix(-.5,5.,h.z);
@@ -617,7 +617,7 @@ class Scene {
     float night=0,target=0;
     static constexpr float step=1.f/60;
     void place(double t,Camera& c) const {
-        float ft=float(t);
+        const double ft=t;
         V eye={.9f*sinf(ft*.017f)+.35f*sinf(ft*.041f+1),-.80f+.06f*sinf(ft*.021f),-1.85f+.2f*sinf(ft*.013f+2)};
         float yaw=-.10f*sinf(ft*.017f+.3f)+.05f*sinf(ft*.031f);
         float pitch=-.01f+.03f*sinf(ft*.019f);
@@ -697,7 +697,7 @@ class Scene {
         } else {
             // Hang in the slack water with small corrections, easing back
             // downstream tail first when ahead of the place.
-            float ft=float(t);
+            const double ft=t;
             V goal=post+V{.05f*sinf(ft*.31f+s.seed*9),.025f*sinf(ft*.47f+s.seed*4),.07f*sinf(ft*.23f+s.seed*7)};
             V to=goal-s.p;
             float d=length(to);
@@ -744,7 +744,7 @@ class Scene {
         }
         for(auto& f:trout) live(f,t,c);
         for(auto& g:grayling) live(g,t,c);
-        float ft=float(t);
+        const double ft=t;
         V mid={c.pos.x+(c.halfWidth(2.6f)*.7f)*sinf(ft*.041f+.4f),-1.f+.10f*sinf(ft*.09f),.55f+.75f*sinf(ft*.027f+1)};
         minnows.step(world,step,[&](Swimmer& s,size_t) {
             V rel=mid-s.p; rel.y*=2;
@@ -981,7 +981,7 @@ public:
         pipe.volume(water.volume);
         GPU_MARK("shafts");
         Grade g;
-        g.exposure=lerpf(1.f,4.3f,night);
+        g.exposure=exposure(1.f,4.3f,night);
         g.bloom=lerpf(.05f,.07f,night);
         g.vignette=.3f;
         g.saturation=lerpf(1.08f,.8f,night);

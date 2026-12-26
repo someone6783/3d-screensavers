@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the ten fish screensavers for the current user. Needs no root
+# Installs the twenty fish screensavers for the current user. Needs no root
 # access and changes no system settings. ./uninstall.sh removes everything.
 #
 #   Cinnamon      The fish appear whenever the Cinnamon screensaver starts.
@@ -25,7 +25,17 @@ DeepSea|Deep Sea|Anglerfish, viperfish, hatchetfish, lanternfish and glowing jel
 TroutStream|Trout Stream|Rainbow and brown trout and grayling holding in a clear stream
 Shipwreck|Shipwreck|A wooden wreck with a goliath grouper, barracuda, spadefish and silversides
 MantaReef|Manta Reef|Manta rays, reef sharks and clouds of small fish around a coral pinnacle
-Mangrove|Mangrove|Archerfish, silver moonies, young snappers and a barracuda among mangrove roots"
+Mangrove|Mangrove|Archerfish, silver moonies, young snappers and a barracuda among mangrove roots
+FloodedForest|Flooded Forest|Discus, angelfish, cardinal tetras and an arowana among drowned Amazon trees
+Seamount|Seamount|Hammerhead sharks and a tornado of jacks over black volcanic rock
+Cenote|Cenote|Cichlids, tetras and a tarpon in a sunbeam inside a flooded cavern
+GardenEels|Garden Eels|Hundreds of garden eels swaying on a white sand slope, with a ray and goatfish
+UnderIce|Under the Ice|Arctic char and cod below glowing sea ice, with an aurora at night
+CichlidLake|Cichlid Lake|Brightly coloured cichlids among the boulders of Lake Malawi
+SeagrassMeadow|Seagrass Meadow|Seahorses, pipefish, wrasse and a grazing turtle in sunlit seagrass
+SunkenCity|Sunken City|Bream, wrasse, a grouper and a moray eel among drowned marble columns
+CoralWall|Coral Wall|Anthias, lionfish and a humphead wrasse along a sheer reef wall
+Jetty|Jetty|Seadragons, old wives and scad under an old timber jetty"
 
 while IFS='|' read -r file name about; do
     if [ ! -x "$top/$file" ]; then

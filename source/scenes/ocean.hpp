@@ -204,12 +204,12 @@ class Scene {
     unsigned strikes=0;
     static constexpr float step=1.f/60;
     V ballAt(double t) const {
-        return {roam*sinf(float(t)*.037f)+.36f*roam*sinf(float(t)*.083f),-9.f+1.1f*sinf(float(t)*.029f),
-                1.6f*sinf(float(t)*.031f+1.3f)};
+        return {roam*sinf(t*.037f)+.36f*roam*sinf(t*.083f),-9.f+1.1f*sinf(t*.029f),
+                1.6f*sinf(t*.031f+1.3f)};
     }
     // A slow drift beside and a little below the ball, gazing up toward the light.
     void place(double t,V& eye,V& look) const {
-        float ft=float(t);
+        const double ft=t;
         V b=ballAt(t);
         float yaw=.30f*sinf(ft*.021f)+.12f*sinf(ft*.047f);
         V centre={b.x*.5f,b.y,b.z*.5f};
@@ -365,7 +365,7 @@ private:
         place(t,eye,look);
         for(auto& h:hunters) hunt(h,t,eye);
         // The ball mills about an axis that slowly tips over.
-        float ft=float(t);
+        const double ft=t;
         axis=unit(V{.45f*sinf(ft*.053f),1,.45f*sinf(ft*.041f+2)});
         school.step(open,step,[&](Swimmer& f,size_t) {
             V rel=f.p-ball;
@@ -449,7 +449,7 @@ public:
         pipe.volume(water.volume);
         GPU_MARK("shafts");
         Grade g;
-        g.exposure=lerpf(1.05f,5.f,night);
+        g.exposure=exposure(1.05f,5.f,night);
         g.bloom=lerpf(.05f,.09f,night);
         g.vignette=.32f;
         g.saturation=lerpf(1.08f,.8f,night);
