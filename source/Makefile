@@ -51,7 +51,7 @@ tank: ../FishTank ../FishTank-Night
 build/testtank: $(TANK)
 	$(CXX) $(TANK_FLAGS) -DREEF_TEST main.cpp assets.S -o $@ $(LIBS)
 
-POND = main.cpp gl.hpp pace.hpp quality.hpp 3d/mesh.hpp 3d/material.hpp $(wildcard pond/*.hpp) pond/assets.S art/koi.png build/light.bin
+POND = main.cpp gl.hpp pace.hpp quality.hpp 3d/mesh.hpp 3d/material.hpp 3d/swim.hpp 3d/fishdetail.hpp $(wildcard pond/*.hpp) pond/assets.S art/koi.png build/light.bin
 POND_FLAGS = $(FLAGS) -DREEF_3D -DKOI_POND
 
 pond: ../KoiPond ../KoiPond-Night
@@ -129,7 +129,7 @@ build/win/$(1).res.o: win32/saver.rc win32/resource.h win32/saver.manifest
 endef
 
 $(eval $(call winsaver,FishTank,Fish Tank,-DFISH_TANK,assets.S,$(DEPTH) $(wildcard tank/*.hpp) species.hpp art/freshwater.png))
-$(eval $(call winsaver,KoiPond,Koi Pond,-DKOI_POND,pond/assets.S,$(wildcard pond/*.hpp) 3d/material.hpp art/koi.png))
+$(eval $(call winsaver,KoiPond,Koi Pond,-DKOI_POND,pond/assets.S,$(wildcard pond/*.hpp) 3d/material.hpp 3d/swim.hpp 3d/fishdetail.hpp art/koi.png))
 $(eval $(call winsaver,Reef3D,Reef 3D,,assets.S,$(DEPTH) species.hpp art/fish.png))
 $(eval $(call winsaver,OpenOcean,Open Ocean,-DSCENE_FILE='"scenes/ocean.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/ocean.hpp))
 $(eval $(call winsaver,KelpForest,Kelp Forest,-DSCENE_FILE='"scenes/kelp.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/kelp.hpp))

@@ -1,5 +1,5 @@
 {"sardine": {"scan": "3ca7ca", "texture": 1024, "faces": [9000, 2400, 440, 170], "eye": [0.0907, 0.021, 0.02], "pupil": 0.5},
- "yellowfin": {"scan": "d4eeea9", "texture": 1024, "faces": [9000, 2400, 440, 170], "eye": [0.1008, 0.017, 0.0225], "pupil": 0.62, "jaw": [0.065, -0.02, 14, 0.2]},
+ "yellowfin": {"scan": "d4eeea9", "ultra": 2048, "down": 4, "texture": 1024, "faces": [9000, 2400, 440, 170], "eye": [0.1008, 0.017, 0.0225], "pupil": 0.62, "jaw": [0.065, -0.02, 14, 0.2]},
  "jack-mackerel": {"scan": "db4978", "texture": 512, "faces": [5000, 1400, 300, 150], "eye": [0.11, 0.0196, 0.0265], "pupil": 0.55},
  "rockfish": {"scan": "fa357c", "texture": 1024, "faces": [9000, 2400, 440, 170], "eye": [0.1077, 0.0345, 0.038], "pupil": 0.6},
  "giant-bass": {"scan": "edd5fd", "texture": 1024, "faces": [9000, 2400, 440, 170], "eye": [0.121, 0.0424, 0.02], "pupil": 0.6, "jaw": [0.08, -0.035, 13, 0.31]},

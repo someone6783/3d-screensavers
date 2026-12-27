@@ -787,7 +787,7 @@ class Scene {
             r.s.p=h.p+(h.fwd*(r.at.x+.03f*sinf(ft*.7f))+right*(r.at.z+.03f*sinf(ft*.43f))-h.up*(r.at.y+.012f*sinf(ft*1.1f)))*m.half;
             r.s.v=h.v; r.s.fwd=h.fwd; r.s.up=h.up;
             r.s.amp=.35f+.25f*m.flap; r.s.phase=fmodf(r.s.phase+step*tau*1.6f,tau*64);
-            r.s.finPhase=fmodf(r.s.finPhase+step*7,tau*64); r.s.spread=.2f;
+            r.s.finPhase=fmodf(r.s.finPhase+step*7,tau*64); r.s.spread=.2f; r.s.rest(step);
         }
         const double ft=t;
         auto wary=[&](Swimmer& s,V& go,float bold,V cover) {
@@ -867,7 +867,7 @@ public:
             m.radius=m.half*.85f;
             Swimmer& s=m.e.s;
             s.seed=rnd(); s.size=m.half*1.35f; s.girth=.50f;
-            s.maxTurn=.55f; s.accel=.35f; s.maxPitch=.6f; s.gait.lean=1.5f;
+            s.maxTurn=.55f; s.accel=.35f; s.maxPitch=.6f; s.gait.lean=1.5f; s.limber=0;
             m.e.speed=rnd(.70f,.95f); m.e.pause=.45f; m.e.gap=.62f; m.e.low=.6f; m.e.high=1.9f; m.e.loop=1.5f;
             float a=i*tau/herd+.6f;
             s.p={station.x+5.2f*cosf(a),-5.4f+rnd(-.8f,.8f),station.z+4.6f*sinf(a)};

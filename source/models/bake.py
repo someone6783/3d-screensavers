@@ -1,7 +1,7 @@
 """bake.py [NAME...] : turns the scans listed in models.json into the small files the screensavers carry.
 
 Each scan is laid along the engine's fish frame (snout at s=0, tail tip at s=1, +y up, +z to the fish's
-right), straightened, reduced to three levels of detail, given one new texture and told which parts are fins."""
+right), straightened, simplified, retextured and told which parts are fins."""
 import ctypes, json, os, struct, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
@@ -137,9 +137,10 @@ def unwrap(v, n, f, res):
     if k < 0: raise SystemExit('unwrapping failed')
     return ref[:k].astype(int), uv[:k].astype(float), face.reshape(-1, 3).astype(int), w.value >> 16, h.value >> 16
 
-def paint(v, n, f, uv, size, points, normals, colours):
+def paint(v, n, f, uv, size, points, normals, colours, relief=None):
     """Fills the new texture: each texel takes the photographs' colour at the nearest points that face its way."""
     where, facing, owner = np.zeros((size, size, 3), np.float32), np.zeros((size, size, 3), np.float32), np.zeros((size, size), bool); T = uv[f] * size - .5
+    if relief is not None: face = np.zeros_like(owner, int)
     for i in range(len(f)):
         a, b, c = T[i]; x0, y0 = np.floor(T[i].min(0) - 1).astype(int).clip(0); x1, y1 = np.ceil(T[i].max(0) + 1).astype(int).clip(max=size - 1); area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
         if abs(area) < 1e-9 or x1 < x0 or y1 < y0: continue
@@ -147,10 +148,18 @@ def paint(v, n, f, uv, size, points, normals, colours):
         slack = .75 / max(1e-6, np.sqrt(abs(area))); on = (u > -slack) & (w > -slack) & (r > -slack); sure = (u >= 0) & (w >= 0) & (r >= 0); on &= sure | ~owner[y0:y1 + 1, x0:x1 + 1]
         U, W, R = u[on][:, None], w[on][:, None], r[on][:, None]; where[Y[on], X[on]] = v[f[i, 0]] * R + v[f[i, 1]] * U + v[f[i, 2]] * W; facing[Y[on], X[on]] = n[f[i, 0]] * R + n[f[i, 1]] * U + n[f[i, 2]] * W; owner[Y[sure & on], X[sure & on]] = True
         owner[Y[on], X[on]] |= True
+        if relief is not None: face[Y[on], X[on]] = i
     at = np.nonzero(owner); P, N = where[at], facing[at]; out = np.zeros((size, size, 3), np.float32); picked = np.zeros((len(P), 3), np.float32); tree = cKDTree(points, leafsize=24)
     for i in range(0, len(P), 200000):
         d, j = tree.query(P[i:i + 200000], k=10, workers=6); w = 1 / (d + 2e-4) ** 2 * (.02 + np.clip(np.einsum('ijk,ik->ij', normals[j], N[i:i + 200000]), 0, 1)); picked[i:i + 200000] = (colours[j] * w[..., None]).sum(1) / w.sum(1)[:, None]
-    out[at] = picked; _, near = ndimage.distance_transform_edt(~owner, return_indices=True); return out[near[0], near[1]], owner
+        if relief is not None:
+            from ultra import slopes, unit
+            sl = slice(i, i + 200000)
+            picked_n = unit((normals[j] * w[..., None]).sum(1))
+            relief[at[0][sl], at[1][sl]] = slopes(v, uv, f, face[at[0][sl], at[1][sl]], N[sl], picked_n)
+    out[at] = picked; _, near = ndimage.distance_transform_edt(~owner, return_indices=True)
+    if relief is not None: relief[:] = relief[near[0], near[1]]
+    return out[near[0], near[1]], owner
 
 def dxt1(image):
     """Block compression, four bits a texel, which every graphics card reads directly."""
@@ -184,8 +193,11 @@ def pack(v, n, uv, part, flex, ray):
     out = np.zeros(len(v), np.dtype([('p', '<i2', 3), ('uv', '<u2', 2), ('ray', '<i2', 3), ('n', 'i1', 3), ('part', 'u1'), ('flex', 'u1'), ('pad', 'u1', 3)])); out['p'] = np.round(np.clip(v, -1.999, 1.999) * 16384); out['uv'] = uv; out['ray'] = np.round(np.clip(ray, -1.999, 1.999) * 16384); n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); out['n'] = np.round(n * 127); out['part'] = part; out['flex'] = np.round(flex * 255); return out.tobytes()
 
 COLOUR = np.array([[.6, .6, .6], [1, .3, .2], [1, .7, .1], [.2, .8, .3], [.2, .5, 1], [1, .2, .9], [.1, .9, .9]])
-def bake(name, info, quick=False):
+def bake(name, info, quick=False, close=False):
     began = time.time(); scan = Scan(scan_path(info['scan'])); place, aim = stand(scan, info); v, f = scan.weld(); f = pieces(v, f, .0008); v = shut(place(v), info.get('jaw')); size = info.get('texture', 1024); faces = info.get('faces', [9000, 2400, 420, 130])
+    if close:
+        faces, size = ([25000], 1152) if size == 1024 else ([12000], 576)
+        size = info.get('ultra', size)
     P, N, C = scan.points(2500000 if quick else 5000000); P, N = shut(place(P), info.get('jaw')), aim(N); N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
     V, F, _ = reduce(v, f, faces[0]); a, b, c = (V[F[:, i]] for i in range(3)); flat = np.cross(b - a, c - a); normal = np.zeros_like(V)
     for i in range(3): np.add.at(normal, F[:, i], flat)
@@ -208,7 +220,16 @@ def bake(name, info, quick=False):
         for i in range(0, 26): x = W / 2 + (i * .01 - .125) * k; draw.line([(x, 0), (x, W)], fill=(150, 150, 60) if i % 5 == 0 else (80, 80, 40)); i % 5 or draw.text((x + 2, 2), '%.2f' % (i * .01), fill=(255, 255, 0))
         for i in range(-12, 13): y = W / 2 - i * .01 * k; draw.line([(0, y), (W, y)], fill=(150, 150, 60) if i % 5 == 0 else (80, 80, 40)); i % 5 or draw.text((2, y), '%.2f' % (i * .01), fill=(255, 255, 0))
         draw.text((60, W - 14), name, fill=(120, 255, 120)); head.save(os.path.join(LOOK, name + '-head.jpg'), quality=90); return report
-    ref, uv, UF, atlases, charts = unwrap(V, normal, F, size); U, UN = V[ref], normal[ref]; image, owner = paint(U, UN, UF, uv, size, P, N, C); image = lift(image); rest(V, normal, part, flex, ray, found, info.get('spread', 28.))
+    ref, uv, UF, atlases, charts = unwrap(V, normal, F, size); U, UN = V[ref], normal[ref]
+    relief = np.zeros((size, size, 2), np.float32) if close else None
+    image, owner = paint(U, UN, UF, uv, size, P, N, C, relief)
+    image = lift(image)
+    rest(V, normal, part, flex, ray, found, info.get('spread', 28.))
+    if close:
+        from ultra import save
+        path = os.path.join(OUT, name + '.ultra.scan')
+        length = save(path, info, image, relief, [a[ref] for a in (V, normal, part, flex, ray)], uv, UF)
+        return report + ' | %d triangles, %d texels across, %.0f KB, %.0f s' % (len(F), size, length / 1024, time.time() - began)
     levels = []; wedge = uv[UF]; geometry = (V, F)
     for i, count in enumerate(faces[:2]):
         if i == 0: X = [V, normal, part, flex, ray]; g, w = F, wedge
@@ -231,6 +252,6 @@ def job(a):
         import traceback; return '%s FAILED: %s' % (a[0], traceback.format_exc()[-500:])
 if __name__ == '__main__':
     from concurrent.futures import ProcessPoolExecutor
-    book = json.load(open(os.path.join(HERE, 'models.json'))); names = [a for a in sys.argv[1:] if a != '--look'] or list(book); fetch([book[n]['scan'] for n in names])
+    book = json.load(open(os.path.join(HERE, 'models.json'))); names = [a for a in sys.argv[1:] if a not in ('--look', '--ultra')] or list(book); fetch([book[n]['scan'] for n in names])
     with ProcessPoolExecutor(int(os.environ.get('JOBS', 5))) as ex:
-        for line in ex.map(job, [(n, book[n], '--look' in sys.argv) for n in names]): print(line, flush=True)
+        for line in ex.map(job, [(n, book[n], '--look' in sys.argv, '--ultra' in sys.argv) for n in names]): print(line, flush=True)

@@ -89,4 +89,5 @@ def reorder(path):
 
 if __name__ == '__main__':
     for name in sys.argv[1:]:
+        if name.endswith('.ultra.scan'): continue  # already ordered before packing
         reorder(name)

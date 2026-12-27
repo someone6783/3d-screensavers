@@ -1,5 +1,6 @@
 #pragma once
 #include "fish.hpp"
+#include "fishdetail.hpp"
 #include "motion.hpp"
 #include "submarine.hpp"
 #ifdef FISH_TANK
@@ -19,20 +20,23 @@ extern "C" const unsigned char art_end[];
 
 struct Program {
     GLuint name;
-    GLint eye,clock,current,poses,dark,lamp,aim,craft;
+    GLint eye,clock,current,poses,bones,dark,lamp,aim,craft;
     void compile(const char* vertex,const char* fragment,bool shadow=false,bool particles=false) {
         std::string preamble="#version 330 core\n";
 #ifdef FISH_TANK
         preamble+="#define FISH_TANK\n";
 #endif
         if(shadow) preamble+="#define LIGHT_PASS\n";
+        bool ultra=quality==Ultra && vertex==fishVS;
+        if(ultra) preamble+="#define ULTRA\n";
         preamble+=transforms;
         std::string vs=preamble+vertex;
-        std::string fs=preamble+((shadow||particles)?"":lighting)+fragment;
+        std::string fs=preamble+((shadow||particles)?"":lighting)+(ultra&&!shadow?fishDetail:"")+fragment;
         name=shaderProgram(vs.c_str(),fs.c_str());
         auto uniform=[&](const char *s){return glGetUniformLocation(name,s);};
         glUseProgram(name);
         eye=uniform("eye"); clock=uniform("clockData"); current=uniform("current"); poses=uniform("fish");
+        bones=uniform("bones");
         dark=uniform("night"); lamp=uniform("lamp"); aim=uniform("aim"); craft=uniform("craft");
         glUniform1i(uniform("skin"),1);
         glUniform1i(uniform("flow"),2); glUniform1i(uniform("grain"),3);
@@ -85,11 +89,15 @@ class Scene {
         use(program);
         glBindVertexArray(fishVAO);
         static_assert(sizeof(Pose)==16*sizeof(float));
+        // Six sets of 34 joints and four pose vectors fit GL 3.3's minimum
+        // of 256 vertex uniform vectors, with room for the camera and light.
+        const int batch=6;
         for(int i=shadow?5:6;i>=0;--i) {
             int start=school.first[i], copies=school.first[i+1]-start;
             if(!copies) continue;
-            for(int j=0;j<copies;j+=48) {
-                int n=std::min(copies-j,48);
+            for(int j=0;j<copies;j+=batch) {
+                int n=std::min(copies-j,batch);
+                glUniform4fv(program.bones,34*n,&school.bones[start+j][0].x);
                 glUniform4fv(program.poses,4*n,reinterpret_cast<const float*>(&school.poses[start+j]));
                 speciesMeshes[i].draw(n);
             }
@@ -200,7 +208,7 @@ public:
         }
         {
             FishMesh geometry;
-            for(int i=0;i<6;++i) speciesMeshes[i]=geometry.build(i);
+            for(int i=0;i<6;++i) speciesMeshes[i]=geometry.build(i,false,h>=1620);
             speciesMeshes[6]=geometry.build(5,true);
             fishVAO=geometry.upload();
         }

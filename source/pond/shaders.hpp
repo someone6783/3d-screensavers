@@ -183,28 +183,56 @@ layout(location=2) in vec4 mat;
 out vec2 uv;
 out vec3 world,N;
 out float weight;
+#ifdef ULTRA
+out vec3 skinPoint,spineAxis,acrossAxis;
+#endif
+vec3 pitch(vec3 v) {
+    float x=dot(v.xy,location.xy);
+    return vec3(v.xy+location.xy*((location.z-1.)*x-location.w*v.z),location.z*v.z+location.w*x);
+}
 flat out int part;
 void main() {
     vec3 p=local, n=normal;
     part=int(mat.z+.5);
     uv=mat.xy;
     float f=mat.w,phase=fish.z;
-    if(part==1 || part==6) {
-        // Each paddle sweeps backwards and down, then feathers on recovery.
-        float a=variation.x+sign(p.y)*.59+f*.83;
-        float back=(.32+.30*sin(a))*f;
-        p.x+=.101*back;
-        p.y*=1.-.19*back+.14*f*variation.y;
-        p.z+=f*(.046*cos(a)-.011);
-        n.y-=sign(p.y)*.51*cos(a);
-        n.x+=.13*sin(a);
+#ifdef ULTRA
+    skinPoint=local;
+#endif
+    float side=sign(p.y),air=.5+.5*sin(variation.x*.875);
+    if(part==0) {
+        float g=p.x-.205+.05*n.y*n.y;
+        float lift=smoothstep(-.066,-.012,g)*(1.-smoothstep(-.012,.012,g));
+        // Only the lower cheeks move. The skull stays smooth across the back.
+        p.y+=.0028*side*air*air*lift*smoothstep(.58,.98,abs(n.y));
+        p.z+=.011*(1.-air)*(1.-smoothstep(.0,.045,p.x));
+#ifdef ULTRA
+        skinPoint.z=g;
+#endif
+    } else if(part==1 || part==6) {
+        float a=variation.x+side*(.45+.63*variation.y)-f*.86-4.*p.x;
+        a-=.31*cos(a);
+        float fold=.63-.31*variation.y+(.26+.16*variation.y)*sin(a);
+        float len=f*(part==1?.14:.059);
+        p.x+=len*sin(fold);
+        p.y-=side*len*(1.-cos(fold));
+        p.z+=len*(.40*cos(a)-.07+.046*sin(2.*a+24.*p.x));
+        n.y-=side*.50*cos(a);
+        n.x+=.22*sin(a);
     } else if(part==2) {
-        p.z+=variation.w*(.018*f*cos(phase-5.9*f)+p.y*.47*sin(phase-.92));
-        p.y*=.88+.11*cos(phase*2.);
+        float lag=phase-1.53*f-3.1*abs(p.y);
+        float edge=f*f;
+        p.y*=1.+f*(.086*cos(2.*lag)-.084+.10*variation.y);
+        p.y+=.007*edge*sin(lag-1.);
+        p.z+=edge*(.023*variation.w*cos(lag)+.006*sin(2.*variation.x+68.*p.y));
+        n.y+=.54*edge*sin(lag);
+        n.x-=.2*f*cos(lag);
     } else if(part==3) {
-        p.y+=.01*sin(phase-3.8*f)*f;
+        float edge=sin(3.14159*f)*(1.-abs(p.y)*108.);
+        p.y+=edge*(.015*sin(phase-4.5*f)+.006*sin(2.*variation.x-13.*f));
     } else if(part==5) {
         p.x+=f*.009*sin(phase*1.5+p.y);
+        p.y+=f*f*.005*sin(variation.x-2.*f);
     }
     float t=clamp(32.*p.x,0.,32.);
     int i=int(t);
@@ -212,10 +240,16 @@ void main() {
     vec2 tangent=normalize(joint.zw);
     vec2 across=vec2(-tangent.y,tangent.x);
     float scale=fish.x;
-    world=vec3(joint.xy+across*p.y*scale,fish.y+scale*(p.z+variation.z*(p.x-.28)));
-    n.x-=variation.z*n.z;
+    vec3 pivot=vec3(bones[9].xy,fish.y);
+    world=pivot+pitch(vec3(joint.xy-pivot.xy+across*p.y*scale,scale*p.z));
     world.xy-=.010*world.z*refraction(world.xy);
-    N=vec3(tangent*n.x+across*n.y,n.z);
+#ifdef ULTRA
+    spineAxis=pitch(vec3(tangent,0));
+    acrossAxis=pitch(vec3(across,0));
+#endif
+    float curve=32.*dot(bones[i+1].zw-bones[i].zw,across);
+    n.x/=max(.38,1.-curve*p.y);
+    N=pitch(vec3(tangent*n.x+across*n.y,n.z));
     weight=f;
     gl_Position=project(world);
 }
@@ -224,6 +258,9 @@ constexpr auto carpFS=R"glsl(
 in vec2 uv;
 in vec3 world,N;
 in float weight;
+#ifdef ULTRA
+in vec3 skinPoint,spineAxis,acrossAxis;
+#endif
 flat in int part;
 out vec4 pixel;
 void main() {
@@ -233,12 +270,20 @@ void main() {
     if(part==1 || part==2) {
         if(sampleColor.a<.085) discard;
         a=sampleColor.a*(.88-.26*weight);
+#ifdef ULTRA
+        a*=part==1?1.-smoothstep(.91,.98,weight):smoothstep(.0,.19,weight);
+        if(a<.02) discard;
+#endif
         tint*=vec3(1.,1.036,1.014);
     } else if(part==5) {
         tint=vec3(.94,.69,.42);
         a=.64;
     } else if(part==6) {
+#ifdef ULTRA
+        tint=vec3(.83,.77,.65);
+#else
         tint=vec3(.96,.88,.71)*(.84+.11*cos(54.*uv.x));
+#endif
         a=.42-.14*weight;
     } else if(part==0 && sampleColor.a<.65) {
         vec2 safe=vec2(uv.x,mix(uv.y,fish.w,.34));
@@ -247,17 +292,44 @@ void main() {
     }
     vec3 n=normalize(N);
     if(n.z>0.) n=-n;
+#ifdef ULTRA
+    float pearl=0.;
+    if(part==0) {
+        float x=skinPoint.x,g=skinPoint.z;
+        float mask=smoothstep(.19,.26,x)*(1.-smoothstep(.73,.825,x))*smoothstep(.06,.92,-n.z);
+        pearl=scales(skinPoint.xy*vec2(24.,20.),mask*.91*(1.-weight),spineAxis,acrossAxis,n,tint);
+        float air=.5+.5*sin(variation.x*.875);
+        float slit=(1.-smoothstep(.001,.014,abs(g)))*smoothstep(.61,.99,abs(n.y));
+        tint*=1.-slit*(.04+.11*air);
+        float mouth=length(skinPoint.xy/vec2(.005+.010*(1.-air)+.014*variation.z,.023));
+        tint=mix(vec3(.14,.044,.027),tint,smoothstep(.48,.9,mouth));
+    } else if(part==1 || part==2 || part==6) {
+        float ray=part==2?atan(skinPoint.y,skinPoint.x-.69)*34.:
+                  part==1?(skinPoint.x-.26)*122./(.55+weight):
+                  uv.x*14.;
+        float rib=finRay(ray,weight);
+        float through=clamp(-dot(N,sun),0.,1.);
+        tint*=vec3(1.)+.14*through-vec3(.13,.21,.28)*rib;
+        a*=.92+.08*rib;
+    }
+#endif
     vec3 h=normalize(sun+vec3(0,0,-1));
     vec3 w=wave(world.xy*1.27);
     float lit=max(0.,dot(n,sun));
     float spec=pow(max(0.,dot(n,h)),44.);
     float highlight=.088*spec;
     vec3 c=tint*(.687+.431*lit+.245*w.z*lit)+vec3(.98,1.,.94)*highlight;
+#ifdef ULTRA
+    c+=vec3(1.,.94,.74)*(.095*pow(clamp(dot(n,h),0.,1.),82.)+
+                         pearl*(.055+.44*pow(clamp(dot(n,h),0.,1.),24.)));
+    if(part==4) c=cornea(uv,vec3(.62,.44,.18),clamp(dot(n,h),0.,1.),true);
+#else
     if(part==4) {
         float shine=pow(max(0.,dot(h,n)),32.);
         c=mix(vec3(.007,.008,.019),vec3(.43,.34,.17),smoothstep(.74,.95,abs(n.z-.04)));
         c+=vec3(.8,.95,1.)*shine;
     }
+#endif
     float z=clamp(world.z,0.,.58);
     vec3 water=vec3(.009,.172,.163);
     c=mix(water,c,exp2(-z*vec3(1.54,1.09,.97)));

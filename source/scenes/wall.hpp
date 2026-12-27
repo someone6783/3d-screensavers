@@ -244,7 +244,7 @@ struct Plumes:FishBuilder {
             }
         }
         vao=upload();batch={0,int(indices.size())};
-        for(int k=4;k<9;++k) {glEnableVertexAttribArray(k);glVertexAttribDivisor(k,1);}
+        for(int k=4;k<4+FishInstance::slots;++k) {glEnableVertexAttribArray(k);glVertexAttribDivisor(k,1);}
         glBindVertexArray(0);
         vertices.clear();indices.clear();
     }
@@ -252,7 +252,7 @@ struct Plumes:FishBuilder {
         if(kit.scanned(Lion)) return;
         kit.use(Lion,shadow);
         glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,kit.inst);
-        for(int k=0;k<5;++k) glVertexAttribPointer(4+k,4,GL_FLOAT,GL_FALSE,sizeof(FishInstance),reinterpret_cast<void*>(k*16));
+        for(int k=0;k<FishInstance::slots;++k) glVertexAttribPointer(4+k,4,GL_FLOAT,GL_FALSE,sizeof(FishInstance),reinterpret_cast<void*>(k*16));
         if(!shadow) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         batch.draw(2);
         if(!shadow) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
@@ -819,6 +819,7 @@ struct Drop {
         hawk.fwd=unit({-1,.089f+.073f*sinf(t*1.46f),-.21f+.17f*sinf(t*.7f)});
         hawk.up=unit(cross(cross(hawk.fwd,{0,1,0}),hawk.fwd));
         hawk.phase=t*2.7f;hawk.finPhase=t*6;hawk.amp=.17f;
+        hawk.limber=.4f;hawk.rest(step); // it props itself on its fins
 #ifdef REEF_TEST
         if(getenv("WALL_TRACE") && floor(clock+step)!=floor(clock)) {
             fprintf(stderr,"%.0f ",clock);

@@ -1,5 +1,6 @@
 #pragma once
 #include "clearance.hpp"
+#include "swim.hpp"
 #include "submarine.hpp"
 
 // Metres, eye at the origin, +Y down and +Z forward. The school swims at
@@ -63,6 +64,24 @@ struct Swarm {
     };
     std::vector<Fish> fish,previous;
     std::vector<Pose> poses;
+    std::vector<Swim::Spine> bones;
+    static Swim::Spine spine(const Pose& f) {
+#ifdef FISH_TANK
+        constexpr float flex[]={.88f,.87f,1.f,1.055f,.91f,1.05f};
+#else
+        constexpr float flex[]={1.f,.93f,.91f,.90f,.88f,1.05f,1.045f};
+#endif
+        float give=flex[int(f.kind)];
+        // Shoaling fish change heading in short bends. The paired fins
+        // steer the slower fish while they are braking.
+        float bend=f.kind>=5?.16f+.37f*ease((f.power-.32f)*1.5f):1-.36f*f.brake;
+        return Swim::curve(14,.0025f,0,0,1,f.beat,f.power,f.fin,give,[&](float t){
+            float delay=ease((t-.24f)*1.48f);
+            float curl=f.bend+(f.lag-f.bend)*delay;
+            // The tail catches up with a flick when the head changes course.
+            return (.435f-t)*2.26f*curl*give*bend+.62f*t*t*t*(f.lag-f.bend);
+        });
+    }
     std::vector<V> sites;
     Clearance habitat;
     std::vector<int> heads,links;
@@ -192,6 +211,7 @@ struct Swarm {
         first[7]=int(fish.size());
         previous=fish;
         poses.resize(fish.size());
+        bones.resize(fish.size());
         links.resize(fish.size());
         columns=int(2*6.5f*slope/cell)+6;
         heads.resize(columns*(int(6.5f/cell)+4));
@@ -374,13 +394,17 @@ struct Swarm {
             }
             f.p=next;
             float rate=f.speed/f.size;
-            float effort=std::min(1.23f,.28f+rate*.68f);
-            if(glide && drive<1) effort*=.21f;
-            if(f.pause>0 && drive<.1f) effort=.035f;
-            f.power+=.18f*(effort-f.power);
+#ifdef FISH_TANK
+            bool paddle=f.kind<=1 || f.kind==4;
+#else
+            bool paddle=f.kind>=1 && f.kind<=4;
+#endif
+            auto gait=f.kind>=5?Swim::Dart:paddle?Swim::Paddle:Swim::Cruise;
+            Swim::stroke(step,rate,f.cruise/f.size,drive,gait,f.fin,f.power,f.beat);
             f.brake+=.16f*(sat(.47f*(1-drive)+easeOff+(.73f-rate)*.35f)-f.brake);
-            f.beat+=step*tau*std::min(5.f,rate/.65f);
-            f.fin+=step*(3.9f+f.brake*5.3f);
+            // While holding station, alternate a pull with a slower fan.
+            float scull=1+.22f*sinf(.6875f*f.fin+.125f*f.beat);
+            f.fin+=step*(3.9f+f.brake*3.3f)*scull;
             f.bank+=.15f*(std::clamp(-f.turn*.21f,-.37f,.37f)-f.bank);
             f.bend+=.37f*(std::clamp(f.turn/(.85f+rate),-.83f,.83f)-f.bend);
             f.lag+=.12f*(f.bend-f.lag);
@@ -404,6 +428,7 @@ struct Swarm {
                       lerp(a.beat,b.beat),lerp(a.power,b.power),lerp(a.bank,b.bank),
                       lerp(a.bend,b.bend),float(b.kind),lerp(a.lag,b.lag),
                       lerp(a.fin,b.fin),lerp(a.brake,b.brake),0};
+            bones[i]=spine(poses[i]);
         }
     }
 };

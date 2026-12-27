@@ -1,5 +1,5 @@
 #pragma once
-#include "../3d/mesh.hpp"
+#include "../3d/swim.hpp"
 
 // Local x runs from snout (0) to tail (1), y is across the back, and
 // positive z goes down into the pond. Build a separate mesh for each pattern.
@@ -33,9 +33,10 @@ struct CarpMesh:Mesh<Scales> {
         // sharply, retaining enough height for the forked tail.
         constexpr float widths[]={.006,.041,.061,.075,.085,.092,.097,.100,.101,.100,
                                   .097,.093,.087,.081,.073,.064,.055,.045,.037,.030,.026,.004};
-        constexpr int slices=63,sides=28;
+        bool dense=quality==Ultra;
+        int slices=dense?84:63,sides=dense?40:28;
         auto profile=[&](int i) {
-            float f=std::clamp(i/3.f,0.f,21.f);
+            float f=std::clamp(i/(dense?4.f:3.f),0.f,21.f);
             int k=std::min(int(f),20);
             float a=widths[std::max(0,k-1)],b=widths[k],c=widths[k+1],d=widths[std::min(21,k+2)];
             float t=f-k;
@@ -54,22 +55,25 @@ struct CarpMesh:Mesh<Scales> {
                 if(i==0 || i==slices) {
                     p.y=0;p.z=0;n={i==0?-1.f:1.f,0,0};
                 }
-                add(p,n,Body);
+                // The blue net pattern already carries its own bright scale rims.
+                add(p,n,Body,dense && id==5?.5f:0.f);
             }
         }
         for(float side:{-1.f,1.f}) {
             // Paired fins rotate about the gill joint. Sample each ray out
             // toward its free end and give it a little camber.
-            for(int i=0;i<=15;++i)for(int j=0;j<=12;++j) {
-                cell(i,j,15,12);
-                float u=i/15.f,t=j/12.f;
+            int paddles=dense?21:15,rays=dense?16:12;
+            for(int i=0;i<=paddles;++i)for(int j=0;j<=rays;++j) {
+                cell(i,j,paddles,rays);
+                float u=float(i)/paddles,t=float(j)/rays;
                 float x=.195f+.127f*u+.024f*t;
                 float y=(.079f+.140f*t)*side;
                 add({x,y,.004f+.025f*sinf(pi*t)-.008f*u},{.09f,.12f*side,-1},Pectoral,t);
             }
-            for(int i=0;i<=14;++i)for(int j=0;j<=8;++j) {
-                cell(i,j,14,8);
-                float u=i/14.f,t=j/8.f;
+            int pelvic=dense?18:14,tips=dense?10:8;
+            for(int i=0;i<=pelvic;++i)for(int j=0;j<=tips;++j) {
+                cell(i,j,pelvic,tips);
+                float u=float(i)/pelvic,t=float(j)/tips;
                 float x=.5f+.029f*u+(.076f-.047f*cosf(pi*u)+.019f*sinf(pi*u))*t;
                 float y=.046f+(.025f+.017f*cosf(pi*u)+.037f*sinf(pi*u))*t;
                 add({x,y*side,.029f+.014f*t},
@@ -77,29 +81,37 @@ struct CarpMesh:Mesh<Scales> {
                 vertices.back().u=u; // angular coordinate for fine fin rays
             }
             // Eye domes sit just above the widest point on the cheek.
-            for(int i=0;i<=7;++i)for(int j=0;j<=12;++j) {
-                cell(i,j,7,12);
-                float a=i*pi/7,b=j*tau/12;
+            int lats=dense?12:7,longs=dense?24:12;
+            for(int i=0;i<=lats;++i)for(int j=0;j<=longs;++j) {
+                cell(i,j,lats,longs);
+                float a=i*pi/lats,b=j*tau/longs;
                 V n={cosf(a),sinf(a)*cosf(b),sinf(a)*sinf(b)};
                 V p=V{.087f,.059f*side,-.025f}+V{n.x*.011f,n.y*.0095f,n.z*.012f};
                 add(p,n,Eye);
+                if(dense) {
+                    vertices.back().u=n.x;
+                    vertices.back().v=.74f*n.z+.673f*n.y*side;
+                }
             }
-            for(int i=0;i<=7;++i)for(int j=0;j<=4;++j) {
-                cell(i,j,7,4);
-                float t=i/7.f, a=tau*j/4;
+            int links=dense?14:7,around=dense?8:4;
+            for(int i=0;i<=links;++i)for(int j=0;j<=around;++j) {
+                cell(i,j,links,around);
+                float t=float(i)/links, a=tau*j/around;
                 V n={cosf(a),0,sinf(a)};
                 V p=V{.027f-.019f*t+.026f*t*t,(.022f+.045f*t)*side,.002f} + n*(.0021f*(1-.86f*t));
                 add(p,n,Barbel,t);
             }
         }
-        for(int i=0;i<=17;++i) for(int j=0;j<=16;++j) {
-            cell(i,j,17,16);
-            float t=i/17.f,y=j/8.f-1;
+        int tail=dense?26:17,fan=dense?24:16;
+        for(int i=0;i<=tail;++i) for(int j=0;j<=fan;++j) {
+            cell(i,j,tail,fan);
+            float t=float(i)/tail,y=2.f*j/fan-1;
             add({.767f+.233f*t,.099f*y,.011f*t*(1-y*y)},{0,y*.18f,-1},Caudal,t);
         }
-        for(int i=0;i<=24;++i) for(int j=0;j<=4;++j) {
-            cell(i,j,24,4);
-            float t=i/24.f,x=.38f+.35f*t,y=j*.5f-1;
+        int ridge=dense?34:24,crest=dense?8:4;
+        for(int i=0;i<=ridge;++i) for(int j=0;j<=crest;++j) {
+            cell(i,j,ridge,crest);
+            float t=float(i)/ridge,x=.38f+.35f*t,y=2.f*j/crest-1;
             float h=profile(int(x*slices/.833f))*1.18f;
             add({x,.009f*y,-h-.038f*sinf(pi*t)*(1-y*y)},{.06f,y*.9f,-.27f},Dorsal,t);
         }
@@ -112,6 +124,7 @@ struct Carp {
     float heading=0,size=0,home=0,depth=0;
     int pattern=0;
     float speed=.083f,rate=0,phase=0,effort=.8f,fin=0,brake=0;
+    float beat=0,power=.8f;
     float visit=0,glide=0,pause=0,rise=0,tilt=0;
     unsigned seed=0;
     std::array<float,5> trail{};
@@ -142,7 +155,7 @@ struct Pond {
             f.home=((i+.5f)/count-.5f)*aspect*.88f;
             f.depth=.14f+.26f*f.random();
             f.p={f.home,(f.random()-.5f)*.62f,f.depth};
-            f.phase=i*1.87f; f.fin=i*1.44f;
+            f.beat=f.phase=i*1.87f; f.fin=i*1.44f;
             f.glide=f.random()*4;
             // Make room for the tail at both ends from the first frame.
             for(int j=0;j<5;++j) confine(f);
@@ -163,15 +176,25 @@ struct Pond {
         }
         return e;
     }
-    // Protect the same curved spine the shader sees. Allow extra width
-    // where the sculling pectorals sweep past the shoulders.
-    void confine(Carp& f) const {
+    // Steering keeps to a plain, regular wave. Check the pose as drawn too,
+    // without feeding its sway back into the route.
+    static float corridor(int j) {
+        return j<2?.081f:j<5?.112f:j<=14?.241f:j<=22?.143f:.124f;
+    }
+    void confine(Carp& f,bool swimming=false) const {
         if(shore(f.p).gap>f.size+.018f) return;
-        auto points=spine(f);
+        auto points=spine(f,swimming);
+        V axis={cosf(f.trail[0]),sinf(f.trail[0]),0},pivot={points[9].x,points[9].y,0};
         V move{};
         for(int j=0;j<=32;++j) {
             float radius=(j<2?.061f:j<5?.093f:j<=13?.25f:.119f)*f.size;
-            Edge e=shore(V{points[j].x,points[j].y,0}+move);
+            V p={points[j].x,points[j].y,0};
+            if(swimming) {
+                // Raising the nose rotates the fish about the shoulders.
+                p=p+axis*((cosf(f.tilt)-1)*dot(p-pivot,axis));
+                radius=(corridor(j)+.06f*sinf(f.tilt))*f.size;
+            }
+            Edge e=shore(p+move);
             if(e.gap<radius+.012f) move=move+e.normal*(radius+.012f-e.gap);
         }
         f.p=f.p+move;
@@ -260,7 +283,8 @@ struct Pond {
             bool coast=f.glide<2.19f;
             float drive=coast?.47f:1.23f;
             if(f.pause>0 || f.rise>1.22f) drive=.12f;
-            float target=f.size*(.265f+.089f*noise(i+33))*drive*(1-.61f*slow)*(1-.52f*urgency);
+            float cruise=.265f+.089f*noise(i+33);
+            float target=f.size*cruise*drive*(1-.61f*slow)*(1-.52f*urgency);
             f.speed+=step*(target>f.speed?1.81f:coast?.87f:1.56f)*(target-f.speed);
             f.p=f.p+f.direction()*(f.speed*step);
 
@@ -280,6 +304,8 @@ struct Pond {
             if(drive<.2f) effort=.05f;
             f.effort+=.12f*(effort+.16f*fabsf(f.rate)-f.effort);
             f.phase+=step*tau*rate/.66f;
+            Swim::stroke(step,rate,cruise,drive,Swim::Koi,f.fin,f.power,f.beat);
+            if(f.beat>32*tau) {last[i].beat-=32*tau;f.beat-=32*tau;}
             f.brake+=.14f*(sat(1-drive+urgency+slow)-f.brake);
             f.fin+=step*(3.1f+f.brake*4.2f);
             if(f.phase>32*tau) {last[i].phase-=32*tau;f.phase-=32*tau;}
@@ -305,20 +331,34 @@ struct Pond {
             auto& a=last[i];auto& b=fish[i];auto& f=display[i];
             f=b;
             f.p=mix(a.p,b.p,u);
-            f.phase=interp(a.phase,b.phase);
             f.fin=interp(a.fin,b.fin);
             f.tilt=interp(a.tilt,b.tilt);
-            f.effort=interp(a.effort,b.effort);
             f.brake=interp(a.brake,b.brake);
             for(int k=0;k<5;++k) f.trail[k]=interp(a.trail[k],b.trail[k]);
+            f.rate=interp(a.rate,b.rate);
+            f.phase=interp(a.beat,b.beat);
+            f.effort=interp(a.power,b.power);
+            confine(f,true);
         }
     }
     // Track the centreline in 33 constant-length spans. A travelling wave
     // rotates each cross-section, with greater excursion near the tail.
     // Backward integration starts at the shoulder joint, so the head leads.
-    struct Bone {float x,y,c,s;};
+    using Bone=Swim::Bone;
     std::array<Bone,34> spine(int i) const {return spine(display[i]);}
-    static std::array<Bone,34> spine(const Carp& f) {
+    static std::array<Bone,34> spine(const Carp& f,bool swimming=true) {
+        if(swimming) {
+            return Swim::curve(9,f.p.x,f.p.y,f.trail[0]+pi,f.size,f.phase,f.effort,f.fin,1.055f,[&](float t) {
+                float u=std::clamp((t*32-9)/6,0.f,4.f);
+                int k=std::min(int(u),3);
+                float trail=f.trail[k]+(u-k)*(f.trail[k+1]-f.trail[k])-f.trail[0];
+                float lead=(.28125f-t)*f.rate;
+                float kick=(f.trail[0]-f.trail[1]-.30f*f.rate)*t*t*t;
+                // Roll out of a turn from the shoulders. The trailing
+                // fin holds the old heading for the last part of the beat.
+                return std::clamp(.69f*trail+1.31f*lead+kick,-1.76f,1.76f);
+            });
+        }
         std::array<Bone,34> out{};
         for(int j=0;j<34;++j) {
             float t=j/32.f;

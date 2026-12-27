@@ -5,6 +5,7 @@
 // fish frame with the snout at s=0 and the tip of the tail at s=1, the part of
 // the fish each vertex belongs to, and two block-compressed textures: the whole
 // skin for the nearer two, and for the others the fish seen from its side.
+// A separate file adds the closest mesh, colour and surface normals on Ultra.
 #include "engine.hpp"
 
 #ifdef _WIN32
@@ -13,7 +14,7 @@
 #define SCAN_SECTION ".section .rodata\n"
 #endif
 #define SCAN(id,file) \
-    asm(SCAN_SECTION ".global scan_" #id "\n.balign 16\nscan_" #id ":\n.incbin \"models/baked/" file ".scan\"\n.text\n"); \
+    asm(SCAN_SECTION ".global scan_" #id "\n.balign 16\nscan_" #id ":\n.incbin \"models/baked/" file ".scan\"\n.incbin \"models/baked/" file ".ultra.scan\"\n.text\n"); \
     extern "C" const unsigned char scan_##id[];
 
 struct ScanFile {
@@ -28,6 +29,15 @@ struct ScanFile {
     static constexpr uint32_t sideSize=256;
     const unsigned char* texels=nullptr;
     const unsigned char* side=nullptr;
+    Level close{};
+    uint32_t skinSize=0,normalSize=0;
+    float pupil=0;
+    const unsigned char *skin=nullptr,*normal=nullptr;
+    static size_t bytes(uint32_t w) {
+        size_t n=0;
+        for(;w>=4 && w%4==0;w/=2) n+=size_t(w/4)*(w/4)*8;
+        return n;
+    }
     explicit ScanFile(const unsigned char* at) {
         auto read=[&](void* to,size_t n) {memcpy(to,at,n); at+=n;};
         char magic[4]; uint32_t version,held;
@@ -35,17 +45,28 @@ struct ScanFile {
         if(memcmp(magic,"SCAN",4) || version!=3 || held!=levels) throw std::runtime_error("Unknown fish model.");
         read(eye,12); read(low,12); read(high,12);
         for(auto& l:level) {read(&l.points,4); read(&l.corners,4);}
-        for(auto& l:level) {
+        auto mesh=[&](Level& l) {
             l.vertices=reinterpret_cast<const Vertex*>(at); at+=l.points*sizeof(Vertex);
             l.indices=reinterpret_cast<const uint16_t*>(at); at+=(l.corners*2+3)/4*4;
-        }
+        };
+        for(auto& l:level) mesh(l);
         texels=at;
-        for(uint32_t w=size;w>=4;w/=2) at+=size_t(w/4)*(w/4)*8;
-        side=at;
+        side=at+bytes(size);
+        if(quality==Ultra) {
+            at=side+bytes(sideSize);
+            read(magic,4);
+            if(memcmp(magic,"FIN1",4)) throw std::runtime_error("Unknown close fish model.");
+            read(&close.points,4); read(&close.corners,4);
+            read(&skinSize,4); read(&normalSize,4); read(&pupil,4);
+            mesh(close);
+            skin=at;
+            normal=at+bytes(skinSize);
+        }
     }
     // The skin, as stored where the card reads block compression, or unpacked.
-    GLuint texture(unsigned unit,const unsigned char* at,uint32_t size) const {
-        bool packed=false;
+    GLuint texture(unsigned unit,const unsigned char* at,uint32_t size,bool bc5=false) const {
+        // RGTC is part of OpenGL 3.3. Some drivers omit S3TC.
+        bool packed=bc5;
         GLint count=0;
         glGetIntegerv(GL_NUM_EXTENSIONS,&count);
         for(int i=0;i<count && !packed;++i) {
@@ -57,9 +78,9 @@ struct ScanFile {
         glActiveTexture(GL_TEXTURE0+unit);
         glBindTexture(GL_TEXTURE_2D,t);
         int last=0;
-        for(uint32_t w=size;w>=4;w/=2,++last) {
-            const size_t bytes=size_t(w/4)*(w/4)*8;
-            if(packed) glCompressedTexImage2D(GL_TEXTURE_2D,last,0x83F0 /*COMPRESSED_RGB_S3TC_DXT1*/,w,w,0,GLsizei(bytes),at);
+        for(uint32_t w=size;w>=4 && w%4==0;w/=2,++last) {
+            const size_t bytes=size_t(w/4)*(w/4)*(bc5?16:8);
+            if(packed) glCompressedTexImage2D(GL_TEXTURE_2D,last,bc5?GL_COMPRESSED_RG_RGTC2:0x83F0 /*DXT1*/,w,w,0,GLsizei(bytes),at);
             else {
                 auto plain=unpack(at,w);
                 glTexImage2D(GL_TEXTURE_2D,last,GL_RGBA8,w,w,0,GL_RGBA,GL_UNSIGNED_BYTE,plain.data());

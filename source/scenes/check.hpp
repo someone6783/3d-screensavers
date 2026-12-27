@@ -2,6 +2,7 @@
 // Diagnostic builds only. Runs a scene's fish for a while without drawing and
 // reports whether they touched the scenery, jumped, stalled or left the view.
 //   ROUTES=600 build/testmangrove      600 simulated seconds
+//   SPINES=file as well                writes every bent spine, 24 times a second
 // Include after fishkit.hpp, and call routes() at the end of the constructor.
 #include "fishkit.hpp"
 
@@ -25,12 +26,42 @@ struct RouteCheck {
         s=sat((b*t-d)/a);
         return length(w+u*s-v*t);
     }
+    // Where the spine is at s, sideways and lengthways from its line, in body
+    // lengths: heading() of the fish shader for an ordinary fish.
+    double swing[3]{},swept=0; // of the snout, middle and tail, squared
+    static V bent(const Swimmer& f,float s) {
+        const float k=tau*.95f,pivot=.36f;
+        auto env=[](float s) {const float a=std::max(1-s,0.f); return .14f+.081f*a*a*a*a+.86f*powf(s,2.68f);};
+        auto turned=[&](float s) {const float s2=s*s,s3=s2*s,s4=s2*s2; return f.turn*(.2f*s+.5f*s2-1.46667f*s3+.8f*s4)+f.mid*(.4f*s2+1.86667f*s3-1.6f*s4)+f.trail*(.8f*s4-.4f*s3-.1f*s2);};
+        auto heading=[&](float s) {
+            const float a=std::max(1-s,0.f),w=f.phase-k*s;
+            return .142f*lerpf(f.amp,f.late,s)*((2.305f*powf(std::max(s,1e-3f),1.68f)-.324f*a*a*a)*sinf(w)-env(s)*k*cosf(w))+turned(s)-turned(pivot);
+        };
+        V q={0,0,.142f*f.amp*env(pivot)*sinf(f.phase-k*pivot)};
+        for(int i=0;i<16;++i) {const float h=heading(pivot+(s-pivot)*(i+.5f)/16),l=(s-pivot)/16; q.x-=cosf(h)*l; q.z+=sinf(h)*l;}
+        return q;
+    }
+    // Fish number, species, size, then 41 points from snout to tail seen from above.
+    FILE* spines=getenv("SPINES")?fopen(getenv("SPINES"),"wb"):nullptr;
+    void trace(const Swimmer& s) const {
+        const V right=cross(s.fwd,s.up);
+        float line[85]={float(next),float(s.species),s.size};
+        for(int i=0;i<=40;++i) {V q=bent(s,i*.025f), w=s.p+(s.fwd*q.x+right*q.z)*s.size; line[3+2*i]=w.x; line[4+2*i]=w.z;}
+        fwrite(line,sizeof line,1,spines);
+    }
     void begin() {next=0; inView=0; largest=0; bodies.clear();}
     void fish(const World& w,const Camera& c,const Swimmer& s,double t,float dt) {
         if(tracks.size()<=next) tracks.resize(next+1);
         Track& k=tracks[next++];
         // Body coordinates: the snout is .36 of a length ahead of p.
-        float a=w.at(s.p+s.fwd*(s.size*.34f)), b=w.at(s.p), e=w.at(s.p-s.fwd*(s.size*.42f));
+        const V right=cross(s.fwd,s.up);
+        auto at=[&](float along) {V q=bent(s,along); return s.p+(s.fwd*q.x+right*q.z)*s.size;};
+        const V head=at(.02f), end=at(.95f);
+        const float side[3]={bent(s,0).z,bent(s,.55f).z,bent(s,1).z};
+        for(int i=0;i<3;++i) swing[i]+=side[i]*side[i];
+        ++swept;
+        if(spines) trace(s);
+        float a=w.at(head), b=w.at(s.p), e=w.at(end);
         if(s.size>=large) bodies.push_back({s.p-s.fwd*(s.size*.40f),s.p+s.fwd*(s.size*.32f),s.size,s.species});
         ++samples; nose+=a<0; flank+=b<.03f*s.size; tail+=e<0;
         float low=std::min({a,b,e});
@@ -69,6 +100,8 @@ struct RouteCheck {
         auto share=[&](double n) {return 100*n/std::max(1.,samples);};
         fprintf(stderr,"%s routes, %.0f s, %zu fish\n",name,seconds,tracks.size());
         fprintf(stderr,"  inside scenery   nose %.3f%%  middle %.3f%%  tail %.3f%% of samples\n",share(nose),share(flank),share(tail));
+        if(swept>0) fprintf(stderr,"  swing            snout %.3f  middle %.3f  tail %.3f of a length from side to side\n",
+                2.83*sqrt(swing[0]/swept),2.83*sqrt(swing[1]/swept),2.83*sqrt(swing[2]/swept));
         fprintf(stderr,"  deepest          %.0f mm, species %d at %.1f s near %.2f %.2f %.2f\n",
                 -1000*worst,worstKind,worstAt,worstPlace.x,worstPlace.y,worstPlace.z);
         fprintf(stderr,"  jumps            %.0f, fastest turn %.1f rad/s\n",jumps,turn);
@@ -89,14 +122,16 @@ template<class A,class C,class E> void routes(const char* name,const World& w,co
     const double seconds=atof(e);
     RouteCheck check;
     int n=0;
+    const int every=check.spines?std::max(1,int(1/(24*step)+.5f)):6;
     for(double t=0;t<seconds;t+=step,++n) {
         advance();
-        if(n%6) continue;
+        if(n%every) continue;
         view(t);
         check.begin();
-        each([&](const Swimmer& s) {check.fish(w,cam,s,t,step*6);});
+        each([&](const Swimmer& s) {check.fish(w,cam,s,t,step*every);});
         check.end(t);
     }
     check.report(name,seconds);
+    if(check.spines) fclose(check.spines);
     exit(0);
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "koi.hpp"
+#include "../3d/fishdetail.hpp"
 #include "shaders.hpp"
 #include "garden.hpp"
 #include "bed.hpp"
@@ -16,7 +17,14 @@ struct Pass {
     GLuint id;
     int night,time,drift,fish,bones,location,variation,lens;
     void build(const char *vs,const char *fs,float aspect) {
-        auto code=[](const char *src){return std::string(pondGLSL)+src;};
+        auto code=[](const char *src){
+            std::string head=pondGLSL;
+            if(quality==Ultra && (src==carpVS || src==carpFS)) {
+                head+="#define ULTRA\n";
+                if(src==carpFS) head+=fishDetail;
+            }
+            return head+src;
+        };
         id=shaderProgram(code(vs).c_str(),code(fs).c_str());
         auto loc=[&](const char *name){return glGetUniformLocation(id,name);};
         glUseProgram(id);
@@ -52,6 +60,8 @@ class Scene {
         for(int i=0;i<pond.count;++i) {
             auto& f=pond.display[i];
             if(!shadow) glUniform4f(pass.variation,f.fin,f.brake,f.tilt,f.effort);
+            if(!shadow)
+                glUniform4f(pass.location,-cosf(f.trail[0]),-sinf(f.trail[0]),cosf(f.tilt),sinf(f.tilt));
             glUniform4f(pass.fish,f.size,f.p.z,f.phase,centres[f.pattern]/1024);
             glUniform4fv(pass.bones,34,&bones[i][0].x);
             if(shadow) glDrawArrays(GL_TRIANGLE_STRIP,0,66);

@@ -253,7 +253,7 @@ struct Sharks {
         vao=mesh.upload();
         glGenBuffers(1,&buffer);
         glBindBuffer(GL_ARRAY_BUFFER,buffer);
-        for(int i=0;i<5;++i) {
+        for(int i=0;i<FishInstance::slots;++i) {
             attrib(4+i,4,sizeof(FishInstance),16*i);
             glVertexAttribDivisor(4+i,1);
         }
@@ -271,7 +271,7 @@ struct Sharks {
         auto some=[&](const Batch& mesh,int first,int count) {
             if(count<=0) return;
             glBindBuffer(GL_ARRAY_BUFFER,buffer);
-            for(int k=0;k<5;++k)
+            for(int k=0;k<FishInstance::slots;++k)
                 glVertexAttribPointer(4+k,4,GL_FLOAT,GL_FALSE,sizeof(FishInstance),
                     reinterpret_cast<void*>(first*sizeof(FishInstance)+k*16));
             mesh.draw(count);

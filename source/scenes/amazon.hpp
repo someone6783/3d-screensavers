@@ -203,6 +203,9 @@ void paintBody(inout Skin k,vec3 lp,vec4 d,float seed) {
         k.albedo=c*mix(1.,shine*(1.-.73*dots),scales*(1.-.52*belly));
         k.silver=(.052+.37*(1.-back)*(1.-belly))*mix(1.,shine,scales);
         k.rough=.39; k.scale=.017;
+#if QUALITY>2
+        crease+=vec2(.10-.32*edge,.38*q.y)*scales;
+#endif
     } else if(species==3) {
         float flake;
         vec2 q=scaleFacet(vec2(s*24.,(v+.052*sin(7.*s))*2.72+.5),flake);
@@ -217,6 +220,10 @@ void paintBody(inout Skin k,vec3 lp,vec4 d,float seed) {
         k.albedo+=vec3(.21,.146,.071)*lateralLine(d,.01,.085);
         k.silver=mix(.18,.09+(.32+.25*flake+.29*flash)*(1.-max(valley,rim)),scales)*(1.-.66*smoothstep(.38,.99,v));
         k.irid=.37; k.scale=.037; k.rough=.28;
+#if QUALITY>2
+        crease+=vec2(.08-.34*rim+.11*valley,.36*q.y)*scales;
+        k.scale=0.;
+#endif
         if(vMat==12) {k.albedo=vec3(.82,.41,.13); k.silver=.16; return;}
     } else {
         float line=bar(v-.18-.052*sin(s*6.),.442);
@@ -225,6 +232,18 @@ void paintBody(inout Skin k,vec3 lp,vec4 d,float seed) {
         k.emit=(vec3(.002,1.07,2.42)*line+vec3(.44,.002,.003)*smoothstep(.0,-.4,v))*mix(1.,.27,NIGHT);
         k.silver=.12;
     }
+#if QUALITY>2
+    // Use the same rows for the relief as for the paint on each scale.
+    if(species<2) {
+        float fleck;
+        vec2 q=scaleFacet(vec2(s,y-.015*sin(s*5.))/k.scale,fleck);
+        float flank=smoothstep(.20,.26,s)*(1.-smoothstep(.74,1.,abs(v)))*(1.-smoothstep(.004,.009,fwidth(s)));
+        float rim=smoothstep(.73,.99,q.x);
+        crease+=vec2(.07-.26*rim,.29*q.y)*flank;
+        k.albedo*=1.+(.2*(fleck-.5)-.16*rim)*flank;
+    }
+    k.scale=0.;
+#endif
     float g=species==3?.159:species==4?.18:.211;
     float seam=gill(d,g,.011), cover=operculum(d,g);
     float lip=species==3?mouthLine(lp,d,.097,.055,-.021,.0055):mouthLine(lp,d,.071,.014,-.018,.0075);
@@ -821,7 +840,7 @@ struct Barbels {
         vao=b.upload();
         glGenBuffers(1,&buffer);
         glBindBuffer(GL_ARRAY_BUFFER,buffer);
-        for(int i=0;i<5;++i) {
+        for(int i=0;i<FishInstance::slots;++i) {
             attrib(4+i,4,sizeof(FishInstance),i*16);
             glVertexAttribDivisor(4+i,1);
         }

@@ -64,3 +64,14 @@ The way the animals swim follows published measurements:
 - Jellies: B. J. Gemmell and others, [Passive energy recapture in jellyfish contributes to propulsive advantage over other metazoans](https://pmc.ncbi.nlm.nih.gov/articles/PMC3816424/), PNAS 2013. The pause after each pulse, in which they still move forward.
 - Green turtles: N. van der Geest and others, [New insight into the swimming kinematics of wild green sea turtles](https://doi.org/10.1038/s41598-022-21459-y), Scientific Reports 2022. The five stages of the flipper stroke.
 - Hammerheads: N. L. Payne and others, [Great hammerhead sharks swim on their side to reduce transport costs](https://www.nature.com/articles/ncomms12289), Nature Communications 2016.
+
+The fish also copy movement measured from openly licensed film. The footage itself isn't used in the screensavers or kept in this project.
+
+- Koi, for the rhythm of the strokes, the bend of the body and the glides: [Koi carp in a park](https://commons.wikimedia.org/wiki/File:Koi_carp_in_a_park.webm) by The Nature Box, CC BY 4.0.
+- Trout holding still in a current: [Brown Trout in Piva River](https://commons.wikimedia.org/wiki/File:Brown_Trout_%28Salmo_truta_morpha_fario%29_in_Piva_River_high_angle_surface_shot.webm) by Liquid Art, CC BY-SA 4.0.
+- Cichlid hovering and turning: [Andinoacara rivulatus, female with offspring](https://commons.wikimedia.org/wiki/File:Andinoacara_rivulatus_-_female_with_offspring.ogv) by 5snake5, CC0.
+- Tetras kicking, gliding and turning: films from [Xue and others](https://doi.org/10.1371/journal.pcbi.1011636), [Jiang and others](https://doi.org/10.1371/journal.pcbi.1005822) and [Calovi and others](https://doi.org/10.1371/journal.pcbi.1005933), PLOS Computational Biology, CC BY.
+- Clownfish: film from [Colleye and Parmentier](https://doi.org/10.1371/journal.pone.0049179), PLOS ONE 2012, CC BY.
+- Parrotfish resting their fins between strokes: film from [Muñoz and others](https://doi.org/10.1371/journal.pone.0038120), PLOS ONE 2012, CC BY.
+- Grouper braking with its fins: film from [Bshary and others](https://doi.org/10.1371/journal.pbio.0040431), PLOS Biology 2006, CC BY.
+- How far each part of the body swings, in 44 species: the [data](https://doi.org/10.5281/zenodo.4623882) behind the paper by Di Santo and others above.

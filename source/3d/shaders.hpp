@@ -181,7 +181,13 @@ constexpr auto fishVS=R"glsl(
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 skinData;
-uniform vec4 fish[192];
+layout(location=3) in vec2 face;
+uniform vec4 fish[24],bones[204];
+#ifdef ULTRA
+out vec4 skinPoint;
+out vec3 spineAxis,downAxis;
+flat out float breath;
+#endif
 out vec3 world,N;
 out vec2 uv;
 out float edge;
@@ -198,35 +204,43 @@ void main() {
     kind=int(swim.w+.5);
     float flap=skinData.w;
     edge=flap;
-    if(material==1) {
-        p.z+=flap*.021*swim.x*sin(phase-5.3*t-1.4);
-        p.y+=flap*.005*swim.x*sin(phase-4.*t);
-    }
-    if(material==2) {
-        float stroke=sin(fins.y-flap*1.21);
-        float extension=flap*(.46+.28*stroke+fins.z*(.56+.13*stroke));
-        p.z+=sign(p.z)*extension*.097;
-        p.x-=extension*.051;
-        p.y+=flap*.024*cos(fins.y);
-        n.x-=extension*.39;
-    }
-    // Rotate each cross-section perpendicular to the bending spine. During
-    // a turn the tail follows the head through the previous heading.
-    float wave=phase-5.85*t;
-#ifdef FISH_TANK
-    if(kind<2) swim.x*=.56;
-    if(kind==3) swim.x*=1.13;
+    float side=sign(p.z);
+    float air=.5+.5*sin(fins.y*.75);
+    float gill=t-face.x+.058*(1.-edge*edge);
+#ifdef ULTRA
+    skinPoint=vec4(t,p.y,material==1?face.x:gill,face.y);
+    if(material==0) skinPoint.w-=.004*(1.-air);
 #endif
-    // As in fishkit.hpp: the head swings a little to balance the tail.
-    float ahead=1.-t;
-    float amp=(.006+.018*ahead*ahead*ahead*ahead+.112*t*t*t)*swim.x;
-    float r=t-.405;
-    float curve=mix(swim.z,fins.x,smoothstep(.25,.98,t));
-    float bend=amp*sin(wave)-curve*r*r*.63;
-    float slope=(.336*t*t-.072*ahead*ahead*ahead)*swim.x*sin(wave)-5.85*amp*cos(wave)-1.26*curve*r;
-    vec2 dir=normalize(vec2(1.,slope));
-    p.x-=.435+dir.y*p.z+.036*t*t*t*t*t*swim.x*swim.x;
-    p.z=p.z*dir.x+bend;
+    if(material==0) {
+        float lift=smoothstep(-.084,-.012,gill)*(1.-smoothstep(-.012,.012,gill));
+        p.z+=side*.012*lift*air*air*abs(n.z);
+        p.y+=.009*(1.-air)*(1.-smoothstep(.0,.068,t))*smoothstep(-.006,.008,face.y);
+    } else if(material==1) {
+        float trailing=smoothstep(.68,1.,t);
+        float free=max(flap,trailing);
+        float load=sin(phase-5.84*t-1.24-1.3*free);
+        p.z+=free*free*(.019*swim.x*load+.007*sin(2.*fins.y-21.*t+7.*p.y));
+        p.y*=1.+trailing*(.058*cos(phase*2.-1.2*flap)+.066*fins.z);
+    } else if(material==2) {
+        // Spread to brake, then feather each fin on its own recovery.
+        float a=fins.y+(.47+.59*fins.z)*side-1.2*flap-4.*p.y;
+        a+=.34*cos(a);
+        float fan=.31+.53*fins.z+(.18+.27*fins.z)*sin(a);
+        float angle=fan;
+        p.z+=side*.15*flap*sin(angle);
+        p.x-=.15*flap*(1.-cos(angle));
+        p.y+=flap*.033*cos(a);
+        n.xz=mat2(cos(angle),side*sin(angle),-side*sin(angle),cos(angle))*n.xz;
+    }
+    float joint=clamp(p.x*32.,0.,32.);
+    int i=gl_InstanceID*34+int(joint);
+    vec4 b=mix(bones[i],bones[i+1],fract(joint));
+    vec2 dir=normalize(b.zw);
+    vec2 across=vec2(-dir.y,dir.x);
+    // The inside of a bend is shorter. Apply the inverse scale to its normal.
+    float curve=32.*dot(bones[i+1].zw-bones[i].zw,across);
+    n.x/=max(.38,1.-curve*p.z);
+    p.xz=b.xy+across*p.z;
     n.xz=mat2(dir.x,dir.y,-dir.y,dir.x)*n.xz;
     vec3 back=along.xyz;
     vec3 flank=normalize(cross(back,vec3(0,1,0)));
@@ -235,12 +249,22 @@ void main() {
     mat3 frame=mat3(back,cross(lateral,back),lateral);
     world=centre.xyz+frame*p*centre.w;
     N=frame*n;
+#ifdef ULTRA
+    spineAxis=frame*vec3(dir.x,0,dir.y);
+    downAxis=frame[1];
+    breath=fins.y;
+#endif
     gl_Position=project(world);
 }
 )glsl";
 
 constexpr auto fishFS=R"glsl(
 uniform sampler2D skin;
+#ifdef ULTRA
+in vec4 skinPoint;
+in vec3 spineAxis,downAxis;
+flat in float breath;
+#endif
 in vec3 world,N;
 in vec2 uv;
 in float edge;
@@ -248,6 +272,9 @@ flat in int material;
 flat in int kind;
 void main() {
     vec4 paint=texture(skin,uv);
+#ifdef ULTRA
+    if(material==1) paint*=smoothstep(.09,.20,skinPoint.x);
+#endif
     if(material==1 && paint.a<.085) discard;
 #ifdef LIGHT_PASS
     if(material==1 && paint.a<.45) discard;
@@ -282,6 +309,54 @@ void main() {
         float flash=pow(max(dot(n,normalize(sun+v)),0.),20.);
         base=vec3(.031,.135,.23)+vec3(.32,.61,.68)*flash;
     }
+#ifdef ULTRA
+    float pearl=0.;
+    if(material==0) {
+        vec2 st=skinPoint.xy;
+        float g=skinPoint.z;
+        float mask=smoothstep(.005,.06,g)*(1.-smoothstep(.68,.84,st.x))*smoothstep(.09,.55,edge);
+#ifdef FISH_TANK
+        float count=kind==0 || kind==1?48.:kind==2?33.:37.;
+        float depth=kind==2 || kind==5?.68:.43;
+#else
+        float count=kind==1 || kind==2?56.:43.;
+        float depth=kind==0 || kind==5?.58:.39;
+#endif
+        pearl=scales(st*vec2(count,count*.84),mask*depth,spineAxis,downAxis,n,base);
+        float air=.5+.5*sin(breath*.75);
+        float slit=(1.-smoothstep(.0,.012,abs(g)))*edge*edge*
+                   smoothstep(-.08,.012,st.y)*(1.-smoothstep(.075,.13,st.y));
+        base*=1.-slit*(.05+.10*air);
+        float lip=abs(skinPoint.w+.005*smoothstep(0.,.058,st.x));
+        float mouth=(1.-smoothstep(.005,.049,st.x))*(1.-smoothstep(.001,.0025+.0035*(1.-air),lip));
+        base=mix(base,vec3(.085,.025,.013),(.18+.37*(1.-air))*mouth);
+#ifdef FISH_TANK
+        if(kind==5) {
+            float stripe=smoothstep(.12,.43,base.b-base.r);
+            base+=stripe*vec3(.02,.30,.27)*(.5+.5*cos(dot(v,n)*10.+st.x*6.));
+        }
+#endif
+    } else if(material==1 || material==2) {
+        float x=skinPoint.x,y=skinPoint.y;
+        float tail=x-skinPoint.z;
+        float cycle=(x-.48*abs(y))*71.,span=clamp(10.*skinPoint.w,0.,1.);
+        float strength=.48*smoothstep(.012,.045,skinPoint.w);
+        if(material==2) {
+            cycle=(y-.032)*67./(.53+edge);
+            span=edge;
+            strength=.72;
+        } else if(tail>-.012) {
+            cycle=atan(y,max(.08,tail+.11))*24.;
+            span=(tail+.012)/(1.012-skinPoint.z);
+            strength=1.;
+        }
+        float rib=strength*finRay(cycle,span);
+        float through=clamp(-dot(n,sun),0.,1.);
+        base*=vec3(.99,.99,.99)+.22*through-rib*vec3(.095,.159,.21);
+        opacity*=.91+.09*rib;
+        if(material==2) opacity*=.72;
+    }
+#endif
     float incidence=dot(n,sun);
     float rim=1.-clamp(dot(v,n),0.,1.);
     float spec=max(0.,dot(normalize(sun+v),n));
@@ -292,19 +367,33 @@ void main() {
     if(material==0) light=mix(.92,light,smoothstep(.0,.36,edge));
     vec3 c=base*light*vec3(1.,1.023,1.063);
     c+=vec3(.51,.88,1.)*(.09*rim*rim+(.11+.075*rays)*pow(spec,36.));
+#ifdef ULTRA
+    c+=vec3(.74,.92,1.)*(.21+.38*pearl)*pow(clamp(spec,0.,1.),78.);
+#endif
     if(material==3) {
-        float r=length(uv);
         vec3 iris=kind==0 || kind==2 || kind==3?vec3(.69,.38,.10):vec3(.12,.20,.31);
+#ifdef ULTRA
+        c=cornea(uv,iris,clamp(spec,0.,1.),false);
+#else
+        float r=length(uv);
         c=mix(vec3(.009,.012,.028),iris*(.76-.33*uv.y),smoothstep(.60,.67,r)*(1.-smoothstep(.78,.93,r)));
         c+=vec3(.08,.14,.19)*smoothstep(.36,.91,reflect(-v,n).y*-.96);
         c+=vec3(.86,1.,1.)*(.89*pow(spec,104.)+.58*pow(max(dot(n,normalize(v+vec3(.47,-.37,-.42))),0.),190.));
+#endif
     }
     if(kind==6) opacity*=.81;
     float moonlight=smoothstep(-.93,.87,incidence);
     vec3 dark=c*vec3(.355,.417,.57)*(.56+.53*moonlight);
     dark+=vec3(.016,.086,.15)*(rim*rim+.47*pow(spec,13.))*moonlight;
+#ifdef ULTRA
+    if(material==3) dark+=vec3(.28,.42,.56)*pow(clamp(spec,0.,1.),266.);
+#else
     if(material==3) dark+=vec3(.4,.63,.8)*pow(spec,104.);
+#endif
     c=haze(mix(c,dark,night),world,kind==6?.48:.86);
+#ifdef ULTRA
+    if(material==3) base=vec3(.018);
+#endif
 #ifdef FISH_TANK
     float neon=smoothstep(.41,.84,base.b)*smoothstep(.18,.56,base.g);
     if(kind==5 || kind==3 || kind==1) c+=vec3(.03,.31,.46)*neon*(.23+.64*night);

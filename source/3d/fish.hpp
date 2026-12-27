@@ -6,10 +6,12 @@ struct Skin {
     V p,n;
     float u,v;
     float material,weight;
+    float root,offset; // gill and lip on the body, tail base and exposed span on fins
     static void layout() {
         attrib(0,3,sizeof(Skin),offsetof(Skin,p));
         attrib(1,3,sizeof(Skin),offsetof(Skin,n));
         attrib(2,4,sizeof(Skin),offsetof(Skin,u));
+        attrib(3,2,sizeof(Skin),offsetof(Skin,root));
     }
 };
 struct FishMesh: Mesh<Skin> {
@@ -27,7 +29,7 @@ struct FishMesh: Mesh<Skin> {
                 cubic(a.radius,p.radius,q.radius,d.radius)};
     }
 
-    Batch build(int id,bool small=false) {
+    Batch build(int id,bool small=false,bool close=false) {
         auto &s=species[id];
         auto &b=s.body;
         auto &fin=s.pectoral;
@@ -43,9 +45,13 @@ struct FishMesh: Mesh<Skin> {
         // The atlas supplies the pigments on both flanks. All points, joints
         // and eye sockets are defined in one local, unit-length coordinate system.
         auto add=[&](V p,V n,float u,float v,float material,float weight=0.f) {
-            vertices.push_back({(p-V{x0,mid,0})*(1/len),unit(n),u/atlasW,v/atlasH,material,weight});
+            vertices.push_back({(p-V{x0,mid,0})*(1/len),unit(n),u/atlasW,v/atlasH,material,weight,
+                (fin.front().x-x0)/len,(p.y-.5f*(b.front().top+b.front().bottom))/len});
         };
-        const int sides=small?8:28, sections=small?1:4;
+        // Keep the two shoals inexpensive. Their eyes span only a few pixels.
+        bool dense=quality==Ultra && !small && (id<5 || close);
+        bool shoal=quality==Ultra && id==5 && !dense;
+        const int sides=small?8:dense?36:shoal?22:28,sections=small?1:dense?5:shoal?3:4;
         int nx=(b.size()-1)*sections;
         const float fat=id==0?1.25f:id==5?1.2f:1.15f;
         for(int i=0;i<=nx;++i) {
@@ -73,19 +79,20 @@ struct FishMesh: Mesh<Skin> {
             }
         }
         // Eye domes with species-specific centres and iris sizes.
-        if(!small) {
+        if(!small || quality==Ultra) {
             auto e=eyes[id];
             auto q=section(b,e.x);
             float h=(2*e.y-q.top-q.bottom)/(q.bottom-q.top);
             float z=fat*q.radius*sqrtf(1-h*h);
             float slope=(section(b,e.x+1).radius-section(b,e.x-1).radius)*fat*.5f;
+            int rings=small?3:dense?11:shoal?6:8,rays=small?8:dense?26:shoal?16:20;
             for(float side:{-1.f,1.f}) {
                 V axis=unit({-slope-.17f,h*.35f,side});
                 V right=unit(cross({0,1,0},axis)), down=cross(axis,right);
                 V eye=V{e.x,e.y,z*side}-axis*(e.z*.18f);
-                for(int i=0;i<=8;++i) for(int j=0;j<=20;++j) {
-                    cell(i,j,8,20);
-                    float phi=i*(pi*.58f/8), a=j*tau/20;
+                for(int i=0;i<=rings;++i) for(int j=0;j<=rays;++j) {
+                    cell(i,j,rings,rays);
+                    float phi=i*(pi*.58f/rings), a=j*tau/rays;
                     V local={sinf(phi)*cosf(a),sinf(phi)*sinf(a),cosf(phi)};
                     V radial=right*local.x+down*local.y;
                     V p=eye+(radial+axis*(.72f*local.z))*e.z;
@@ -95,14 +102,15 @@ struct FishMesh: Mesh<Skin> {
         }
         // Two-sided dorsal, pelvic and tail membranes. The root of each
         // membrane follows the spine while the free edge lags the stroke.
-        int rows=small?12:42,cols=small?4:15;
+        int rows=small?12:dense?52:shoal?33:42,cols=small?4:dense?20:shoal?12:15;
         for(int i=0;i<=rows;++i) {
             float x=x0+len*(.085f+.915f*i/rows);
             auto q=section(b,x);
             float top=s.upper, bottom=s.lower;
 #ifndef FISH_TANK
-            if(id==0 && x>340) bottom=322;
+            if(id==0 && x>340) bottom=dense?310:322;
             if(id==2 && x<339) top=341;
+            if(dense && id==2 && x>430) bottom=666;
             if(id==4 && x<354) top=675;
 #endif
             for(int j=0;j<=cols;++j) {
@@ -110,16 +118,26 @@ struct FishMesh: Mesh<Skin> {
                 float y=top+(bottom-top)*j/cols;
                 float free=sat(std::max(q.top-y,y-q.bottom)/len*8);
                 add({x,y,0},{0,(y-mid)/len*1.8f,1},x,y,1,free);
+                if(quality==Ultra) {
+                    // The membrane continues under the belly. Start the rays
+                    // beyond its outline and fan the tail from its own root.
+                    float exposed=std::max(q.top-y,y-q.bottom)/len;
+                    float front=1-ease(((x-x0)/len-.09f)/.105f);
+                    vertices.back().p.y+=(std::clamp(y,q.top,q.bottom)-y)*front/len;
+                    vertices.back().offset=exposed;
+                    vertices.back().root=(b.back().x-x0)/len;
+                }
             }
         }
         // Paired pectoral fins pivot independently of the body and tail.
+        int chords=dense?18:12,rays=dense?10:6;
         if(!small) for(float side:{-1.f,1.f}) {
-            for(int i=0;i<=12;++i) {
-                float t=i/12.f, x=fin.front().x+(fin.back().x-fin.front().x)*t;
+            for(int i=0;i<=chords;++i) {
+                float t=float(i)/chords, x=fin.front().x+(fin.back().x-fin.front().x)*t;
                 auto f=section(fin,x),q=section(b,x);
-                for(int j=0;j<=6;++j) {
-                    cell(i,j,12,6);
-                    float y=f.top+(f.bottom-f.top)*j/6;
+                for(int j=0;j<=rays;++j) {
+                    cell(i,j,chords,rays);
+                    float y=f.top+(f.bottom-f.top)*j/rays;
                     float a=(2*y-q.top-q.bottom)/(q.bottom-q.top);
                     float z=fat*q.radius*sqrtf(std::max(0.f,1-a*a))+2;
                     add({x,y,side*z},{-.21f,a*.54f,side},x,y,2,t);

@@ -127,5 +127,6 @@ if __name__ == '__main__':
     from order import reorder
     book = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models.json')))
     for name in sys.argv[1:]:
+        if name.endswith('.ultra.scan'): continue
         distant(name, book[os.path.basename(name)[:-5]]['faces'][2:])
         reorder(name)

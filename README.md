@@ -44,9 +44,9 @@ Four settings trade detail for speed. **Realistic** is the default.
 | Efficient | Fish drawn from scratch, at up to 70% of the desktop's width and height, with plainer light. For old or busy graphics cards, and to save power |
 | Balanced | The same fish at full resolution, with smooth edges and finer light and shadows |
 | Realistic | Many fish become models of real animals, made from photographs |
-| Ultra | Those models in full detail further away, smoother edges and the finest light. For fast graphics cards |
+| Ultra | Finer fish still, with raised scales, wet eyes and fins that glow against the light. Smoother edges and the finest light. For fast graphics cards |
 
-Choose one in the settings window (see below), press **G** while a scene is showing to step through them, or start a scene with `--quality efficient`, `balanced`, `realistic` or `ultra`. Marks at the bottom of the screen show the level for a moment.
+Choose one in the settings window (see below), press **G** while a scene is showing to step through them, or start a scene with `--quality efficient`, `balanced`, `realistic` or `ultra`. Marks at the bottom of the screen show the level for a moment. The fish swim the same way at every setting.
 
 Time to draw one frame at 1920 × 1080 on a GeForce GTX 770 from 2013. A frame may take up to 33 ms at 30 frames per second; above that the scene lowers its resolution.
 
@@ -55,7 +55,7 @@ Time to draw one frame at 1920 × 1080 on a GeForce GTX 770 from 2013. A frame m
 | Efficient | 8 ms | 12 ms | 20 ms |
 | Balanced | 14 ms | 20 ms | 34 ms |
 | Realistic | 14 ms | 20 ms | 34 ms |
-| Ultra | 20 ms | 34 ms | 59 ms |
+| Ultra | 23 ms | 35 ms | 56 ms |
 
 ## Installing as a screensaver
 
@@ -100,7 +100,7 @@ In the other seventeen scenes every plant, stone, jelly and drawn fish is 3D geo
 At the Realistic and Ultra settings, 13 of these scenes also use 39 fish [modelled from photographs](CREDITS.md) of real ones, from sardines and trout to hammerheads. Only some species have been scanned, so most stand in for a close relative, and the rest stay drawn. Flooded Forest, Cenote, Cichlid Lake and Deep Sea are drawn throughout, as are Fish Tank, Koi Pond and Reef 3D.
 
 - Light: sunlight through the moving surface makes caustics on the bed and shafts in the water, with shadows from the kelp, rocks and fish. Looking up shows Snell's window. In Trout Stream, the underside of the surface also mirrors the stream bed.
-- Swimming follows [published measurements](CREDITS.md#movement) of real animals. A wave grows from a fish's head to its tail, which swings a fifth of the body length, and speed comes from beating faster. Frightened fish curl into a C before they bolt. Wrasses, parrotfish and damsels row or fly with their pectoral fins and keep the tail for bursts. Mantas push down faster than they lift, twisting the wing tips. Turtles glide between strokes, jellies rest between pulses, and hammerheads swim tilted to one side.
+- Swimming follows [published measurements](CREDITS.md#movement) of real animals. A wave grows from a fish's head to its tail, which swings a fifth of the body length, and speed comes from beating faster. The rest is copied from [film of real fish](CREDITS.md#movement): the head stays steady while the back half does the bending, no two strokes are the same size or length, and the tail drifts to one side, rests and flicks. It is kept at the lively end of what the films show, so that it reads from the side. Frightened fish curl into a C before they bolt. Wrasses, parrotfish and damsels row or fly with their pectoral fins and keep the tail for bursts. Mantas push down faster than they lift, twisting the wing tips. Turtles glide between strokes, jellies rest between pulses, and hammerheads swim tilted to one side.
 - Movement: the fish know the shape of what is around them. They look ahead, choose a way round or through, and tour the features of the scene, circling a rock or a mast before moving on. They swim in bursts and glides, bank into turns and use their fins to brake and hover. In a shoal each fish follows only its nearest neighbours, so alarm spreads through it as a wave.
 - Behaviour: the sardines mill and scatter when a hunter strikes. In Trout Stream the trout shelter behind boulders, dart out to take drifting food and turn smaller fish out of the best places. In Shipwreck the snappers file through the hull. In Manta Reef the mantas loop backwards to feed and call at the pinnacle to be cleaned. At night in Open Ocean and Kelp Forest, the larger fish leave trails of glowing plankton.
 - In the newer scenes: a fruit dropping into the Flooded Forest brings the whole shoal together. At the Seamount, hammerheads come in to be cleaned while the jacks wind and unwind their tornado. In the Cenote the shoal parts around the tarpon and closes in behind it. On the white sand slope, garden eels sink into their burrows ahead of a passing ray. In Cichlid Lake the males squabble and display, and a mother lets her young out of her mouth to feed. Seahorses dance in the Seagrass Meadow, two lionfish corner a shoal on the Coral Wall, and the grouper of the Sunken City leaves its doorway now and then. Under the Jetty the seadragons mirror each other in a courtship dance, and at night a lamp gathers the small fish.

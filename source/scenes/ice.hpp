@@ -388,7 +388,7 @@ struct Shelf:PropMesh {
             if(k==3) {
                 sculpin.species=2;sculpin.size=.58f;sculpin.seed=.378f;
                 sculpin.p=top+V{.04f,.048f,0};sculpin.fwd=unit({.9f,0,-.36f});
-                sculpin.v={};sculpin.amp=.08f;sculpin.scull=.14f;
+                sculpin.v={};sculpin.amp=.08f;sculpin.scull=.14f;sculpin.limber=.4f;
                 world.ellipsoid(sculpin.p,{.43f,.12f,.24f});
             } else if(k==2) star(c,size);
             else for(int j=0;j<=k+1;++j) {
@@ -518,6 +518,7 @@ struct Sound {
         if(world.at(s.p)<room-.004f&&world.at(s.p)<world.at(old)) s.p=old;
     }
     void advance() {
+        sculpin.rest(step);
         if(time-pass>(span+5)/velocity) {
             pass=time+rnd(31,84);dir=rnd()<.5f?-1:1;velocity=rnd(.54f,.83f);
         }
@@ -639,7 +640,7 @@ struct CodDetails {
               .0052f,.0009f,AnalFin,5,5);
         vao=b.upload();extra={0,int(b.indices.size())};
         glGenBuffers(1,&buffer);glBindBuffer(GL_ARRAY_BUFFER,buffer);
-        for(int i=0;i<5;++i) {
+        for(int i=0;i<FishInstance::slots;++i) {
             attrib(4+i,4,sizeof(FishInstance),16*i);
             glVertexAttribDivisor(4+i,1);
         }
