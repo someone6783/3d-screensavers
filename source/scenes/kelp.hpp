@@ -28,10 +28,15 @@ constexpr auto reefVS=R"glsl(
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec4 aColor;
-layout(location=3) in vec4 aParam;
+layout(location=3) in vec4 aPacked;
 out vec3 vWorld,vNormal,vColor;
 out vec4 vParam;
 flat out int vMat;
+invariant gl_Position; // the rock is drawn twice, and has to land in the same place
+#if !defined(SHADOW_PASS) && !defined(DEPTH_PASS)
+#define LIT
+out vec3 vSun,vHaze,vGlow,vFade,vShade;
+#endif
 vec3 surge(vec3 p,float w,float ph) {
     float t=TIME;
     vec2 s=vec2(.62*sin(t*.42+ph*.25+p.x*.03)+.22*sin(t*.97+ph+p.z*.05),
@@ -39,14 +44,14 @@ vec3 surge(vec3 p,float w,float ph) {
     return vec3(s.x,0.,s.y)*(w*w);
 }
 void main() {
+    vec4 aParam=aPacked*8.; // see ReefVertex
     vec3 p=aPos, n=aNormal;
-    int m=int(aColor.w+.5);
+    int m=int(aColor.w*255.+.5);
     if(m>=10) {
         p+=surge(aPos,aParam.x,aParam.w);
         if(m==11) {
             float u=aParam.y;
             p+=n*(sin(TIME*2.1+aParam.w*5.+u*6.)*.045*u*u);
-            p.y-=.0;
         }
     }
     vWorld=p;
@@ -54,6 +59,20 @@ void main() {
     vColor=aColor.rgb;
     vParam=aParam;
     vMat=m;
+#ifdef LIT
+    // The water in the way of the sun and the eye changes little across a
+    // triangle, so it is worked out at the corners.
+    vec3 d=p-camPos.xyz;
+    float t=length(d);
+    vHaze=exp(-SIGMA*t);
+    vGlow=waterTint(d/t,camPos.y)*(1.-vHaze);
+    vSun=lightColor()*exp(-SIGMA*max(0.,SURFACE-p.y)/sunDir.y*.85);
+#ifdef DISTANT
+    vSun*=max(.12,.72+CAUSTIC_GAIN*causticAt(p,CAUSTIC_SCALE));
+#endif
+    vFade=exp(DEPTH_DIM*1.15*min(p.y-SURFACE,0.))*nightTint();
+    vShade=(lightMat*vec4(p,1.)).xyz*.5+.5;
+#endif
 #ifdef SHADOW_PASS
     gl_Position=lightMat*vec4(p,1.);
 #else
@@ -62,34 +81,105 @@ void main() {
 }
 )glsl";
 
-constexpr auto reefFS=R"glsl(
+// Shared by the two below, from what the corners bring.
+constexpr auto litFS=R"glsl(
 in vec3 vWorld,vNormal,vColor;
 in vec4 vParam;
 flat in int vMat;
+#if !defined(SHADOW_PASS) && !defined(DEPTH_PASS)
+in vec3 vSun,vHaze,vGlow,vFade,vShade;
+out vec4 fragColor;
+vec3 sunHere(float slant) {
+    vec3 sun=vSun;
+#ifndef DISTANT
+    sun*=max(.12,.72+CAUSTIC_GAIN*causticAt(vWorld,CAUSTIC_SCALE));
+#endif
+    if(any(lessThan(vShade,vec3(0.))) || any(greaterThan(vShade,vec3(1.)))) return sun;
+    vec3 s=vShade-vec3(0.,0.,.0007+.0015*(1.-abs(slant)));
+    vec3 t=vec3(.6,1.3,0.)/float(textureSize(shadowTex,0).x);
+    float lit=texture(shadowTex,s-t)+texture(shadowTex,s+t);
+#ifdef DISTANT
+    return sun*lit*.5;
+#else
+    t=vec3(t.y,-t.x,0.);
+    return sun*(lit+texture(shadowTex,s+t)+texture(shadowTex,s-t))*.25;
+#endif
+}
+vec3 around(vec3 n) {return (n.y>0.?mix(AMB_SIDE,AMB_UP,n.y):mix(AMB_SIDE,AMB_DOWN,-n.y))*vFade;}
+// Sun and surroundings on a shiny surface.
+vec3 shine(vec3 n,vec3 v,vec3 sun,float ndl,float rough,float spec) {
+    vec3 L=sunDir.xyz, h=normalize(L+v), r=reflect(-v,n);
+    float a=rough*rough, a2=a*a, nh=max(dot(n,h),0.), k=nh*nh*(a2-1.)+1.;
+    float D=min(a2/(PI*k*k),40.);
+    float e=1.-max(dot(n,v),0.), e2=e*e, fr=spec+(1.-spec)*e2*e2*e;
+    vec3 seen=r.y>0.?mix(HORIZON,ABOVE,r.y):mix(HORIZON,BELOW,sqrt(-r.y));
+    seen+=GLOW_WIDE*pow(max(dot(r,L),0.),6.)+WINDOW_RGB*smoothstep(.62,.72,r.y);
+    return sun*(D*fr*max(ndl,0.)*.25)+seen*vFade*(fr*.5*(1.-a));
+}
+#endif
+)glsl";
+
+// Leaves are small and many lie behind each other, so this does little for each
+// pixel. DISTANT plants also take the ripples in the sunlight at the corners.
+constexpr auto kelpFS=R"glsl(
+void main() {
+    vec3 n=normalize(vNormal);
+    vec3 v=normalize(camPos.xyz-vWorld);
+    vec3 L=sunDir.xyz;
+    vec3 albedo;
+    float rough=.6, trans=0., spec=.04;
+    if(dot(n,v)<0.) n=-n;
+    if(vMat==11) {
+        // Blades: golden olive, lighter and thinner towards the tip, with
+        // a corrugated surface running along their length.
+        float u=vParam.y, across=vParam.z;
+        float corr=sin(across*9.4+u*3.+vParam.w*7.);
+        albedo=vec3(.42,.27,.06)*(.75+.25*u)*(.9+.12*corr);
+        albedo*=1.-.25*smoothstep(.7,1.,abs(across));
+        n=normalize(n+cross(n,vec3(0,1,0))*corr*.12);
+        trans=1.; rough=.38; spec=.05;
+    } else if(vMat==12) {
+        albedo=vec3(.40,.31,.09); rough=.25; spec=.08; trans=.5;
+    } else if(vMat==10) {
+        albedo=vec3(.28,.18,.05); rough=.4; trans=.2;
+    } else albedo=vec3(.20,.16,.08);
+    float ndl=dot(n,L);
+    vec3 sun=sunHere(ndl);
+    vec3 col=albedo*(sun*max(ndl,0.)+around(n));
+    // Sunlight passing through the thin blades glows amber.
+    float ahead=max(dot(-v,L),0.);
+    col+=vec3(2.,.75,.12)*albedo*2.6*sun*(max(-ndl,0.)*(.35+.65*ahead*ahead*ahead)*trans);
+    col+=shine(n,v,sun,ndl,rough,spec);
+    fragColor=vec4(col*vHaze+vGlow,1.);
+}
+)glsl";
+
+constexpr auto reefFS=R"glsl(
 #if defined(SHADOW_PASS) || defined(DEPTH_PASS)
 void main() {}
 #else
-out vec4 fragColor;
 // Rough reef rock with coralline algae, turf, sponges and anemones. The noise
 // volume holds three octaves in its channels (blue, red, green), so one lookup
 // does for an fbm. Turning the lattice off the world's axes hides its grain.
 const mat3 ROT=mat3(.00,.80,.60,-.80,.36,-.48,-.60,-.48,.64);
 float two(vec3 p) {vec2 t=texture(noiseTex,ROT*p*2.).rg; return t.x*.667+t.y*.333;}
 float three(vec3 p) {vec3 t=texture(noiseTex,ROT*p*4.).brg; return dot(t,vec3(.571,.286,.143));}
-float rockHeight(vec3 p) {
-    float ridge=1.-abs(two(p*.21)*2.-1.);
-    return ridge*ridge*.12+three(p*.8+.2)*.05+texture(noiseTex,ROT*p*2.9).r*.01;
-}
+// The same noises with their slopes, from bakeRelief(): rgb the slope, a the value.
+uniform sampler3D broadTex,fineTex;
+uniform vec2 slopes;
 vec3 rock(vec3 p,inout vec3 n,out float rough) {
     float h=.08;
     // Beyond a few metres the haze hides the relief.
     float relief=1.-smoothstep(9.,14.,length(p-camPos.xyz));
     if(relief>0.) {
-        const float e=.012;
-        const vec3 k1=vec3(1,-1,-1),k2=vec3(-1,-1,1),k3=vec3(-1,1,-1),k4=vec3(1,1,1);
-        float h1=rockHeight(p+k1*e),h2=rockHeight(p+k2*e),h3=rockHeight(p+k3*e),h4=rockHeight(p+k4*e);
-        vec3 g=(k1*h1+k2*h2+k3*h3+k4*h4)/(4.*e);
-        h=mix(h,(h1+h2+h3+h4)*.25,relief);
+        vec4 a=texture(broadTex,ROT*p*.42), b=texture(fineTex,ROT*(p*.8+.2)*4.), c=texture(broadTex,ROT*p*2.9);
+        // Ridges where the broad noise passes through a half, then lumps and grain.
+        float side=a.a*2.-1., ridge=1.-abs(side);
+        vec3 rise=(a.rgb-.5)*(slopes.x*.84);
+        side*=min(1./(length(rise)*.014+.001),1./max(abs(side),.001)); // a crest a centimetre or so wide
+        vec3 g=rise*(-.24*ridge*side)
+              +(b.rgb-.5)*(slopes.y*3.2*.05)+(c.rgb-.5)*(slopes.x*2.9*.01);
+        h=mix(h,ridge*ridge*.12+b.a*.05+c.a*.01,relief);
         n=normalize(n-(g-n*dot(g,n))*relief);
     }
     float big=three(p*.11+3.1), mid=two(p*.37+7.7), fine=texture(noiseTex,ROT*p*1.9+.4).b;
@@ -98,7 +188,8 @@ vec3 rock(vec3 p,inout vec3 n,out float rough) {
     float coral=smoothstep(.47,.55,big+(mid-.5)*.4);
     base=mix(base,vec3(.62,.32,.38)*(.8+.4*fine),coral*.9);
     // Olive and red turf on the upward faces.
-    float turf=smoothstep(.25,.8,n.y)*smoothstep(.51,.6,three(p*.23+1.3)+(mid-.5)*.3);
+    float turf=smoothstep(.25,.8,n.y);
+    if(turf>0.) turf*=smoothstep(.51,.6,three(p*.23+1.3)+(mid-.5)*.3);
     base=mix(base,mix(vec3(.13,.11,.05),vec3(.30,.11,.08),smoothstep(.35,.6,fine)),turf*.8);
     // Orange sponges and colonies of strawberry anemones.
     float sponge=smoothstep(.665,.69,two(p*.19+9.1));
@@ -116,8 +207,12 @@ vec3 sand(vec3 p,inout vec3 n) {
     float ripple=sin(dot(p.xz,vec2(.8,.6))*8.+w*9.);
     n=normalize(n+vec3(.08*ripple,0.,.06*ripple));
     vec3 c=vec3(.50,.45,.34)*(.75+.35*texture(noiseTex,p*1.7).g)*(.9+.1*ripple);
-    vec3 cl=cells(p.xz*22.);
-    c*=1.-.25*smoothstep(.12,.0,cl.x)*step(.7,cl.y);
+    // Broken shell, too small to see from further off.
+    float near=1.-smoothstep(6.,9.,length(p-camPos.xyz));
+    if(near>0.) {
+        vec3 cl=cells(p.xz*22.);
+        c*=1.-.25*near*smoothstep(.12,.0,cl.x)*step(.7,cl.y);
+    }
     return c;
 }
 void main() {
@@ -125,10 +220,13 @@ void main() {
     vec3 v=normalize(camPos.xyz-vWorld);
     vec3 L=sunDir.xyz;
     vec3 albedo;
-    float rough=.6, trans=0., spec=.04;
+    float rough=.6, spec=.04;
     int m=vMat;
     if(m==0 || m==1) {
-        float r=m==1?1.:smoothstep(.42,.6,vColor.r+(fbm3(vWorld*.2)-.5)*.5+(1.-n.y)*1.4);
+        // Most of the ground is clearly rock or clearly sand, whatever the noise says.
+        float r=m==1?1.:vColor.r+(1.-n.y)*1.4;
+        if(r>.17 && r<.85) r=smoothstep(.42,.6,r+(fbm3(vWorld*.2)-.5)*.5);
+        else r=step(.5,r);
         vec3 nr=n, ns=n, a=vec3(0), b=vec3(0);
         float rr=.8;
         if(r>.001) a=rock(vWorld,nr,rr);
@@ -139,47 +237,16 @@ void main() {
     } else if(m==2) {
         albedo=vec3(.10,.025,.12);
         rough=.3; spec=.1;
-    } else if(m==3) {
+    } else {
         albedo=vColor*(.8+.3*texture(noiseTex,vWorld*9.).r);
         vec3 cl=cells(vParam.yz*60.);
         albedo*=1.-.35*smoothstep(.18,.05,cl.x);
         rough=.55;
-    } else {
-        if(dot(n,v)<0.) n=-n;
-        float u=vParam.y, across=vParam.z;
-        if(m==11) {
-            // Blades: golden olive, lighter and thinner towards the tip, with
-            // a corrugated surface running along their length.
-            float corr=sin(across*9.4+u*3.+vParam.w*7.);
-            albedo=vec3(.42,.27,.06)*(.75+.25*u)*(.9+.12*corr);
-            albedo*=1.-.25*smoothstep(.7,1.,abs(across));
-            n=normalize(n+cross(n,vec3(0,1,0))*corr*.12);
-            trans=1.; rough=.38; spec=.05;
-        } else if(m==12) {
-            albedo=vec3(.40,.31,.09); rough=.25; spec=.08; trans=.5;
-        } else if(m==10) {
-            albedo=vec3(.28,.18,.05); rough=.4; trans=.2;
-        } else {
-            albedo=vec3(.20,.16,.08); rough=.6;
-        }
     }
     float ndl=dot(n,L);
-    float sh=shadowAt(vWorld,.0007+.0015*(1.-abs(ndl)));
-    vec3 sun=sunLight(vWorld)*sh;
-    vec3 col=albedo*(sun*max(ndl,0.)+ambientLight(n,vWorld));
-    if(trans>0.) {
-        // Sunlight passing through the thin blades glows amber.
-        float through=max(-ndl,0.)*(.35+.65*pow(max(dot(-v,L),0.),3.));
-        col+=vec3(2.,.75,.12)*albedo*2.6*sun*through*trans;
-    }
-    vec3 h=normalize(L+v);
-    float a=rough*rough, a2=a*a, nh=max(dot(n,h),0.);
-    float D=min(a2/(PI*pow(nh*nh*(a2-1.)+1.,2.)),40.);
-    float fr=spec+(1.-spec)*pow(1.-max(dot(n,v),0.),5.);
-    col+=sun*D*fr*max(ndl,0.)*.25;
-    col+=envRadiance(reflect(-v,n),vWorld)*fr*.5*(1.-a);
-    col=fog(col,vWorld);
-    fragColor=vec4(col,1.);
+    vec3 sun=sunHere(ndl);
+    vec3 col=albedo*(sun*max(ndl,0.)+around(n))+shine(n,v,sun,ndl,rough,spec);
+    fragColor=vec4(col*vHaze+vGlow,1.);
 }
 #endif
 )glsl";
@@ -426,29 +493,77 @@ struct Stipe {
 };
 struct Rock {V c; float r;};
 
-// One plant, drawn only when it is in view.
-struct Plant {Batch mesh; V c; float r;};
+// One plant, drawn only when it is in view. Its shadow has simpler leaves.
+struct Plant {Batch mesh,shade; V c; float r; float away; bool distant;};
+// A patch of the ground or a boulder.
+struct Piece {Batch mesh; V c; float r;};
+
+// Half the size of a PropVertex, as reading them takes a good part of the time.
+struct ReefVertex {
+    V p;
+    uint32_t n;       // ten bits each
+    uint8_t color[4]; // and the material
+    int16_t a[4];     // from -8 to 8
+    explicit ReefVertex(const PropVertex& v):p(v.p) {
+        auto ten=[](float f) {return uint32_t(int(lroundf(std::clamp(f,-1.f,1.f)*511)))&1023u;};
+        n=ten(v.n.x)|ten(v.n.y)<<10|ten(v.n.z)<<20;
+        const float c[]={v.r*255,v.g*255,v.b*255,v.mat},q[]={v.a0,v.a1,v.a2,v.a3};
+        for(int i=0;i<4;++i) {
+            color[i]=uint8_t(std::clamp(c[i],0.f,255.f)+.5f);
+            a[i]=int16_t(lroundf(std::clamp(q[i]/8,-1.f,1.f)*32767));
+        }
+    }
+    static void layout() {
+        attrib(0,3,sizeof(ReefVertex),offsetof(ReefVertex,p));
+        attrib(1,4,sizeof(ReefVertex),offsetof(ReefVertex,n),GL_INT_2_10_10_10_REV);
+        attrib(2,4,sizeof(ReefVertex),offsetof(ReefVertex,color),GL_UNSIGNED_BYTE);
+        attrib(3,4,sizeof(ReefVertex),offsetof(ReefVertex,a),GL_SHORT);
+    }
+};
+static_assert(sizeof(ReefVertex)==28);
 
 struct Reef: PropMesh {
     Random rnd{9001};
     std::vector<Plant> plants;
+    std::vector<Piece> patches,stones;
+    std::vector<unsigned> shade; // simpler triangles for the shadows of the kelp
     int far=0; // 0 to 2: how simply a distant plant is modelled
     std::vector<Rock> rocks;
     std::vector<Stipe> stipes;
-    int kelpStart=0;
+    // The triangles of a grid just added, in strips narrow enough for the card to
+    // remember the row before, facing the way their normals do.
+    Piece grid(unsigned base,int cols,int r0,int r1,int c0,int c1) {
+        const int from=indices.size(), wide=12;
+        const unsigned row=cols+1;
+        V lo{1e9f,1e9f,1e9f},hi{-1e9f,-1e9f,-1e9f};
+        for(int c=c0;c<c1;c+=wide) for(int i=r0;i<r1;++i) for(int j=c;j<std::min(c+wide,c1);++j) {
+            const unsigned k=base+i*row+j;
+            for(auto t:{std::array<unsigned,3>{k,k+row,k+1},{k+1,k+row,k+row+1}}) {
+                const auto &a=vertices[t[0]],&b=vertices[t[1]],&d=vertices[t[2]];
+                if(dot(cross(b.p-a.p,d.p-a.p),a.n+b.n+d.n)<0) std::swap(t[1],t[2]);
+                indices.insert(indices.end(),t.begin(),t.end());
+                for(V p:{a.p,b.p,d.p}) {
+                    lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+                    hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+                }
+            }
+        }
+        return {{from,int(indices.size())-from},(lo+hi)*.5f,length(hi-lo)*.5f};
+    }
     static bool cameraZone(float x,float z,float margin) {
         return fabsf(x)<5.8f+margin && z>-3.f-margin && z<2.4f+margin;
     }
     void terrain() {
         const int rows=190, cols=260;
         for(int i=0;i<=rows;++i) for(int j=0;j<=cols;++j) {
-            cell(i,j,rows,cols);
             float t=i/float(rows);
             float z=-7+50*powf(t,1.35f), x=-46+92.f*j/cols;
             float y=ground(x,z), e=.05f;
             V n=unit({ground(x-e,z)-ground(x+e,z),2*e,ground(x,z-e)-ground(x,z+e)});
             add({x,y,z},n,{rockiness(x,z),0,0},0);
         }
+        // Patches, each row of them together from one side to the other.
+        for(int i=0;i<rows;i+=38) for(int j=0;j<cols;j+=20) patches.push_back(grid(0,cols,i,i+38,j,j+20));
     }
     void boulders() {
         for(int k=0;k<220 && rocks.size()<70;++k) {
@@ -457,7 +572,11 @@ struct Reef: PropMesh {
             if(rnd()>.25f+rockiness(x,z)) continue;
             float r=rnd(.35f,1.f); r=r*r*2.1f+.3f;
             V c={x,ground(x,z)-r*.3f,z};
-            boulder(c,{r*rnd(.85f,1.2f),r*rnd(.6f,.85f),r*rnd(.8f,1.1f)},{1,1,1},1,rnd,r>1?22:15,.8f,7+int(rnd()*4));
+            const unsigned base=vertices.size(), from=indices.size();
+            const int rings=r>1?22:15;
+            boulder(c,{r*rnd(.85f,1.2f),r*rnd(.6f,.85f),r*rnd(.8f,1.1f)},{1,1,1},1,rnd,rings,.8f,7+int(rnd()*4));
+            indices.resize(from);
+            stones.push_back(grid(base,rings*2,0,rings,0,rings*2));
             rocks.push_back({c,r});
         }
     }
@@ -521,6 +640,13 @@ struct Reef: PropMesh {
         // On distant blades the central fold is finer than a pixel. Keep
         // both moving edges and let the shader supply the corrugations.
         int rows=far==0?8:far==1?4:3, cols=far?1:2;
+        const unsigned base=vertices.size();
+        // Its shadow makes do with the outline, and the float is too small to show.
+        const int outline[]={0,1,3,5,7,8}, steps=far?rows:5;
+        for(int i=0;i<steps;++i) {
+            const unsigned a=base+(far?i:outline[i])*(cols+1), b=base+(far?i+1:outline[i+1])*(cols+1), w=cols;
+            shade.insert(shade.end(),{a,b,a+w,a+w,b,b+w});
+        }
         for(int i=0;i<=rows;++i) {
             float u=i/float(rows);
             V c=p+dir*(len*u)+out*(len*(canopy?.0f:.1f)*u*u)+current*(len*(canopy?.1f:.3f)*u*u);
@@ -575,6 +701,11 @@ struct Reef: PropMesh {
             stipes.push_back(st);
             float total=1+1.f;
             int rows=(int(height*3.2f)+12)/(1+far), sides=far?3:5;
+            const unsigned foot=vertices.size(), around=sides+1;
+            for(int i=0;i<rows;i+=2) for(int j=0;j<sides;++j) {
+                const unsigned a=foot+i*around+j, b=foot+std::min(i+2,rows)*around+j;
+                shade.insert(shade.end(),{a,b,a+1,a+1,b,b+1});
+            }
             for(int i=0;i<=rows;++i) {
                 float t=total*i/rows;
                 V p=path(t), d=unit(path(t+.01f)-p);
@@ -608,7 +739,7 @@ struct Reef: PropMesh {
         }
     }
     void forest(float width) {
-        kelpStart=indices.size();
+        shade.clear();
         std::vector<V> placed;
         for(int k=0;k<4000 && placed.size()<76;++k) {
             float x=std::clamp(rnd(-24,24)*width,-40.f,40.f), z=rnd(-3,34);
@@ -624,9 +755,10 @@ struct Reef: PropMesh {
             // The camera stays near the origin, so distance settles the detail.
             float away=sqrtf(x*x*.6f+z*z);
             far=away<10?0:away<19?1:2;
-            int from=indices.size();
+            int from=indices.size(), dark=shade.size();
             plant(base,4+int(rnd()*5.f));
-            plants.push_back({{from,int(indices.size())-from},base+V{0,-base.y*.5f,0},-base.y*.5f+2.5f});
+            plants.push_back({{from,int(indices.size())-from},{dark,int(shade.size())-dark},
+                              base+V{0,-base.y*.5f,0},-base.y*.5f+2.5f,away,far>0});
             far=0;
         }
     }
@@ -644,7 +776,93 @@ struct Reef: PropMesh {
             }
         }
     }
+    // Everything nearest first, so what is behind needn't be shaded, and
+    // neighbours in the list side by side, to go to the card together.
+    GLuint finish() {
+        std::sort(stones.begin(),stones.end(),[](const Piece& a,const Piece& b) {return length(a.c-V{0,-6,0})<length(b.c-V{0,-6,0});});
+        std::sort(plants.begin(),plants.end(),[](const Plant& a,const Plant& b) {return a.away<b.away;});
+        Mesh<ReefVertex> out;
+        out.vertices.reserve(vertices.size());
+        for(auto& v:vertices) out.vertices.emplace_back(v);
+        auto& to=out.indices;
+        auto move=[&](Batch& b,const std::vector<unsigned>& from) {
+            const int start=to.size();
+            to.insert(to.end(),from.begin()+b.start,from.begin()+b.start+b.count);
+            b.start=start;
+        };
+        for(auto& p:patches) move(p.mesh,indices);
+        for(auto& p:stones) move(p.mesh,indices);
+        move(small,indices); move(leaves,indices);
+        for(auto& p:plants) move(p.mesh,indices);
+        for(auto& p:plants) move(p.shade,shade);
+        return out.upload();
+    }
+    Batch small{0,0},leaves{0,0}; // urchins and stars, and the low kelp
 };
+
+// Draws those the test picks, joining any that follow on from each other.
+template<class T,class F> void drawPicked(const std::vector<T>& list,Batch T::*mesh,F pick) {
+    Batch run{0,0};
+    for(auto& p:list) if(pick(p)) {
+        const Batch& b=p.*mesh;
+        if(run.count && run.start+run.count==b.start) {run.count+=b.count; continue;}
+        if(run.count) run.draw();
+        run=b;
+    }
+    if(run.count) run.draw();
+}
+
+// The relief of the rock is made of two noises. This keeps each in a texture
+// of its own together with its slope, which otherwise takes four looks at the
+// noise volume for every one of these. Returns the scale of the slopes.
+inline std::array<float,2> bakeRelief(int unit) {
+    constexpr int n=64;
+    std::vector<uint8_t> volume(n*n*n*4),out(n*n*n*4);
+    glActiveTexture(GL_TEXTURE2);
+    glGetTexImage(GL_TEXTURE_3D,0,GL_RGBA,GL_UNSIGNED_BYTE,volume.data());
+    // Which octaves, how far apart the looks are in texels, as in reefFS.
+    const struct {float r,g,b,apart;} kinds[]={{.667f,.333f,0,1},{.286f,.143f,.571f,.0384f*n}};
+    std::array<float,2> scale{};
+    std::vector<float> value(n*n*n);
+    std::vector<V> slope(n*n*n);
+    for(int k=0;k<2;++k) {
+        auto& kind=kinds[k];
+        for(size_t i=0;i<value.size();++i) value[i]=(volume[i*4]*kind.r+volume[i*4+1]*kind.g+volume[i*4+2]*kind.b)/255;
+        auto look=[&](V q) {
+            const float x=floorf(q.x),y=floorf(q.y),z=floorf(q.z);
+            const int i=int(x)+n,j=int(y)+n,l=int(z)+n;
+            auto at=[&](int a,int b,int c) {return value[(((l+c)%n)*n+(j+b)%n)*n+(i+a)%n];};
+            auto plane=[&](int c) {return lerpf(lerpf(at(0,0,c),at(1,0,c),q.x-x),lerpf(at(0,1,c),at(1,1,c),q.x-x),q.y-y);};
+            return lerpf(plane(0),plane(1),q.z-z);
+        };
+        const V ways[]={{1,-1,-1},{-1,-1,1},{-1,1,-1},{1,1,1}};
+        V steps[4];
+        // The columns of ROT in the shader.
+        for(int w=0;w<4;++w) steps[w]=(V{0,.80f,.60f}*ways[w].x+V{-.80f,.36f,-.48f}*ways[w].y+V{-.60f,-.48f,.64f}*ways[w].z)*kind.apart;
+        float most=0;
+        for(int z=0,i=0;z<n;++z) for(int y=0;y<n;++y) for(int x=0;x<n;++x,++i) {
+            V g{};
+            for(int w=0;w<4;++w) g=g+ways[w]*look(V{float(x),float(y),float(z)}+steps[w]);
+            slope[i]=g*(n/(4*kind.apart));
+            most=std::max({most,fabsf(slope[i].x),fabsf(slope[i].y),fabsf(slope[i].z)});
+        }
+        scale[k]=2*most;
+        for(size_t i=0;i<value.size();++i) {
+            const float c[]={.5f+slope[i].x/scale[k],.5f+slope[i].y/scale[k],.5f+slope[i].z/scale[k],value[i]};
+            for(int j=0;j<4;++j) out[i*4+j]=uint8_t(std::clamp(c[j],0.f,1.f)*255+.5f);
+        }
+        GLuint t;
+        glGenTextures(1,&t);
+        glActiveTexture(GL_TEXTURE0+unit+k);
+        glBindTexture(GL_TEXTURE_3D,t);
+        glTexImage3D(GL_TEXTURE_3D,0,GL_RGBA8,n,n,n,0,GL_RGBA,GL_UNSIGNED_BYTE,out.data());
+        glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        for(GLenum w:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T,GL_TEXTURE_WRAP_R}) glTexParameteri(GL_TEXTURE_3D,w,GL_REPEAT);
+        glGenerateMipmap(GL_TEXTURE_3D);
+    }
+    return scale;
+}
 
 class Scene {
     Pipeline pipe;
@@ -653,9 +871,10 @@ class Scene {
     FishKit kit;
     Camera cam;
     Water water;
-    Shader reefShader,reefShadow,reefDepth;
-    GLuint reefVAO=0;
-    Batch terrainPart,rockPart,underPart;
+    Shader reefShader,reefShadow,reefDepth,kelpNear,kelpFar;
+    GLuint reefVAO=0,softTex=0,softFBO=0;
+    std::vector<Piece> terrain,rocks;
+    Batch small,leaves;
     std::vector<Plant> plants;
     World world;
     std::vector<Explorer> residents;
@@ -736,12 +955,23 @@ public:
         frame.init();
         commonTextures();
         shadow.init(2048);
+        // The light shafts look all over the shadow map. They are too soft to
+        // tell it from a small copy, which the card can keep at hand.
+        ShadowMap::depthTarget(shadow.size/4,softTex,softFBO,true);
+        glBindTexture(GL_TEXTURE_2D,shadow.tex);
         water.sunAir=unit({-.12f,.80f,.58f});
         water.init(palette,"#define SHAFT_STEPS 10");
         kit.init(species(),water.env.c_str(),paint);
-        reefShader.build(water.env.c_str(),"",reefVS,reefFS,"reef");
-        reefDepth.build(water.env.c_str(),"#define DEPTH_PASS",reefVS,reefFS,"reef depth");
-        reefShadow.build(water.env.c_str(),"#define SHADOW_PASS",reefVS,reefFS,"reef shadow");
+        const std::string rock=std::string(litFS)+reefFS, leaf=std::string(litFS)+kelpFS;
+        reefShader.build(water.env.c_str(),"",reefVS,rock.c_str(),"reef");
+        reefDepth.build(water.env.c_str(),"#define DEPTH_PASS",reefVS,rock.c_str(),"reef depth");
+        reefShadow.build(water.env.c_str(),"#define SHADOW_PASS",reefVS,rock.c_str(),"reef shadow");
+        kelpNear.build(water.env.c_str(),"",reefVS,leaf.c_str(),"kelp");
+        kelpFar.build(water.env.c_str(),"#define DISTANT",reefVS,leaf.c_str(),"distant kelp");
+        const auto slopes=bakeRelief(14);
+        reefShader.use();
+        reefShader.set("broadTex",14); reefShader.set("fineTex",15);
+        reefShader.set("slopes",slopes[0],slopes[1]);
         cam.aspect=float(w)/h;
         cam.fovy=fitFov(46,cam.aspect);
         cam.far=70;
@@ -749,17 +979,12 @@ public:
         {
             Reef reef;
             reef.terrain();
-            int a=reef.indices.size();
             reef.boulders();
-            int b=reef.indices.size();
-            reef.critters();
-            reef.understory();
-            int d=reef.indices.size();
+            auto part=[&](Batch& b,auto make) {b.start=reef.indices.size(); make(); b.count=int(reef.indices.size())-b.start;};
+            part(reef.small,[&] {reef.critters();});
+            part(reef.leaves,[&] {reef.understory();});
             reef.forest(width);
-            reefVAO=reef.upload();
-            terrainPart={0,a}; rockPart={a,b-a}; underPart={b,d-b};
             plants=reef.plants;
-            // Nearest first, so what is behind them needn't be shaded.
             std::sort(plants.begin(),plants.end(),[](const Plant& p,const Plant& q) {return p.c.z<q.c.z;});
             // The fish see the ground, every rock and every stem.
             world.init({-40,-11,-5},{40,0,36},.25f,1.f);
@@ -770,6 +995,9 @@ public:
             }
             for(auto& st:reef.stipes) for(int i=0;i<8;++i) world.capsule(st.path[i],st.path[i+1],.09f,.09f);
             for(auto& p:plants) if(p.c.z<24) world.features.push_back({V{p.c.x,-6.2f,p.c.z},.45f,1.6f});
+            reefVAO=reef.finish();
+            plants=reef.plants; terrain=reef.patches; rocks=reef.stones;
+            small=reef.small; leaves=reef.leaves;
 #ifdef REEF_TEST
             fprintf(stderr,"Reef: %zu vertices, %zu triangles, %zu stipes\n",
                     reef.vertices.size(),reef.indices.size()/3,reef.stipes.size());
@@ -892,16 +1120,18 @@ public:
 
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
+        const auto all=[](const Piece&) {return true;};
         if(shadow.beginStatic()) {
             reefShadow.use();
             glBindVertexArray(reefVAO);
-            terrainPart.draw(); rockPart.draw(); underPart.draw();
+            drawPicked(terrain,&Piece::mesh,all); drawPicked(rocks,&Piece::mesh,all);
+            small.draw(); leaves.draw();
         }
         shadow.beginDynamic();
         reefShadow.use();
         glBindVertexArray(reefVAO);
         // Sunlight comes from ahead: plants well behind the view shade nothing in it.
-        for(auto& p:plants) if(cam.sees(p.c,p.r+4)) p.mesh.draw();
+        drawPicked(plants,&Plant::shade,[&](const Plant& p) {return cam.sees(p.c,p.r+4);});
         kit.draw(true);
         GPU_MARK("shadow");
 
@@ -909,23 +1139,47 @@ public:
         kit.draw(false);
         GPU_MARK("fish");
         glBindVertexArray(reefVAO);
+        const auto seen=[&](const Piece& p) {return cam.sees(p.c,p.r);};
         // The rock is costly to shade, so settle first what is hidden.
         glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+        glEnable(GL_CULL_FACE);
         reefDepth.use();
-        rockPart.draw(); terrainPart.draw();
+        drawPicked(rocks,&Piece::mesh,seen); drawPicked(terrain,&Piece::mesh,seen);
+        glDisable(GL_CULL_FACE);
         glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
-        reefShader.use();
-        for(auto& p:plants) if(cam.sees(p.c,p.r)) p.mesh.draw();
+        GPU_MARK("prepass");
+        kelpNear.use();
+        leaves.draw();
+        drawPicked(plants,&Plant::mesh,[&](const Plant& p) {return !p.distant && cam.sees(p.c,p.r);});
+        kelpFar.use();
+        drawPicked(plants,&Plant::mesh,[&](const Plant& p) {return p.distant && cam.sees(p.c,p.r);});
         GPU_MARK("kelp");
+        reefShader.use();
         glDepthFunc(GL_LEQUAL);
-        rockPart.draw(); underPart.draw(); terrainPart.draw();
+        glEnable(GL_CULL_FACE);
+        drawPicked(rocks,&Piece::mesh,seen); drawPicked(terrain,&Piece::mesh,seen);
+        glDisable(GL_CULL_FACE);
+        small.draw();
         glDepthFunc(GL_LESS);
         GPU_MARK("reef");
         water.drawBackground(pipe);
         GPU_MARK("background");
         water.drawParticles(pipe,6000,night>0?500:0);
         GPU_MARK("particles");
+        const int size=shadow.size, soft=size/4;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,shadow.fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,softFBO);
+        glBlitFramebuffer(0,0,size,size,0,0,soft,soft,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D,softTex);
+        // The finest ripples are lost in the shafts too.
+        glActiveTexture(GL_TEXTURE0);
+        glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MIN_LOD,1);
         pipe.volume(water.volume);
+        glActiveTexture(GL_TEXTURE0);
+        glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MIN_LOD,-1000);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D,shadow.tex);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.15f,4.6f,night);
