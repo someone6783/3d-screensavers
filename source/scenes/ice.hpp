@@ -946,7 +946,7 @@ public:
         if(t-sound.pass>-2.41 && t-sound.pass<6.7) visitor.breath.draw(30);
         glDisable(GL_BLEND);glDepthMask(GL_TRUE);
         GPU_MARK("water");
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.32f,4.21f,night);g.bloom=lerpf(.068f,.122f,night);

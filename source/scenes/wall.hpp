@@ -955,7 +955,7 @@ public:
         GPU_MARK("fish");
         draw(props);GPU_MARK("cliff");
         water.drawBackground(pipe);water.drawParticles(pipe,4100);GPU_MARK("water");
-        pipe.volume(water.volume);GPU_MARK("rays");
+        water.drawShafts(pipe,shadow);GPU_MARK("rays");
         Grade g;
         g.exposure=exposure(1.24f,4.52f,night);g.bloom=lerpf(.065f,.146f,night);
         g.saturation=lerpf(1.13f,1.01f,night);g.contrast=1.062f;

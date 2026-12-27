@@ -872,7 +872,7 @@ class Scene {
     Camera cam;
     Water water;
     Shader reefShader,reefShadow,reefDepth,kelpNear,kelpFar;
-    GLuint reefVAO=0,softTex=0,softFBO=0;
+    GLuint reefVAO=0;
     std::vector<Piece> terrain,rocks;
     Batch small,leaves;
     std::vector<Plant> plants;
@@ -955,10 +955,6 @@ public:
         frame.init();
         commonTextures();
         shadow.init(2048);
-        // The light shafts look all over the shadow map. They are too soft to
-        // tell it from a small copy, which the card can keep at hand.
-        ShadowMap::depthTarget(shadow.size/4,softTex,softFBO,true);
-        glBindTexture(GL_TEXTURE_2D,shadow.tex);
         water.sunAir=unit({-.12f,.80f,.58f});
         water.init(palette,"#define SHAFT_STEPS 10");
         kit.init(species(),water.env.c_str(),paint);
@@ -1166,20 +1162,7 @@ public:
         GPU_MARK("background");
         water.drawParticles(pipe,6000,night>0?500:0);
         GPU_MARK("particles");
-        const int size=shadow.size, soft=size/4;
-        glBindFramebuffer(GL_READ_FRAMEBUFFER,shadow.fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,softFBO);
-        glBlitFramebuffer(0,0,size,size,0,0,soft,soft,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D,softTex);
-        // The finest ripples are lost in the shafts too.
-        glActiveTexture(GL_TEXTURE0);
-        glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MIN_LOD,1);
-        pipe.volume(water.volume);
-        glActiveTexture(GL_TEXTURE0);
-        glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MIN_LOD,-1000);
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D,shadow.tex);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.15f,4.6f,night);

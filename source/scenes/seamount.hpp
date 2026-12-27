@@ -1042,7 +1042,7 @@ public:
         GPU_MARK("open water");
         water.drawParticles(pipe,2600,night>0?200:0);
         GPU_MARK("particles");
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.f,3.6f,night);

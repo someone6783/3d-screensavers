@@ -775,7 +775,7 @@ public:
         GPU_MARK("stone");
         water.drawBackground(pipe);water.drawParticles(pipe,4300);
         GPU_MARK("water");
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("light");
         Grade g;
         g.exposure=exposure(1.21f,1.23f,night);g.bloom=.115f;

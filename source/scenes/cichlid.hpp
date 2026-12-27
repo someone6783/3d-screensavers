@@ -936,7 +936,7 @@ public:
         water.drawBackground(pipe);
         water.drawParticles(pipe,2390);
         GPU_MARK("water");
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.17f,3.67f,night);g.bloom=lerpf(.049f,.092f,night);

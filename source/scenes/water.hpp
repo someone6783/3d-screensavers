@@ -281,6 +281,7 @@ struct Water {
     std::string env;
     Shader background,snow,volume;
     V sunAir{0,1,0};
+    GLuint softTex=0,softFBO=0; // a small copy of the shadow map
     void init(const char* palette,const char* defines="") {
         env=std::string(defines)+"\n"+palette+waterEnv;
         background.build(env.c_str(),"",fullscreenVS,waterBackgroundFS,"surface");
@@ -300,6 +301,31 @@ struct Water {
         // is the shortest way that brings every one of them back to the start.
         const double rates[]={.013,.007,-.009,.011};
         for(int i=0;i<4;++i) f.d.drift[i]=float(fmod(t*speed*rates[i],100.));
+    }
+    // Adds the light shafts. Every ray looks right across the shadow map and the
+    // ripples, more than a card can keep at hand, which made this the slowest
+    // part of a frame on Ultra. The shafts are too soft to tell either of them
+    // from a smaller copy. Small maps are quick enough as they are.
+    void drawShafts(const Pipeline& p,const ShadowMap& shadow) {
+        const int size=shadow.size;
+        if(size<=1024) {
+            p.volume(volume);
+            return;
+        }
+        const int small=size/4;
+        if(!softFBO) ShadowMap::depthTarget(small,softTex,softFBO,true);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,shadow.fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,softFBO);
+        glBlitFramebuffer(0,0,size,size,0,0,small,small,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D,softTex);
+        glActiveTexture(GL_TEXTURE0);
+        glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MIN_LOD,1);
+        p.volume(volume);
+        glActiveTexture(GL_TEXTURE0);
+        glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MIN_LOD,-1000);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D,shadow.tex);
     }
     // Call after the opaque geometry: only the water still in view is shaded.
     void drawBackground(const Pipeline& p) const {

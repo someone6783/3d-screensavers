@@ -52,10 +52,10 @@ Time to draw one frame at 1920 × 1080 on a GeForce GTX 770 from 2013. A frame m
 
 | Setting | Lightest scene | Typical | Heaviest scene |
 | --- | --- | --- | --- |
-| Efficient | 8 ms | 12 ms | 20 ms |
-| Balanced | 14 ms | 20 ms | 34 ms |
-| Realistic | 14 ms | 20 ms | 34 ms |
-| Ultra | 23 ms | 35 ms | 56 ms |
+| Efficient | 8 ms | 12 ms | 17 ms |
+| Balanced | 14 ms | 20 ms | 29 ms |
+| Realistic | 14 ms | 20 ms | 28 ms |
+| Ultra | 23 ms | 31 ms | 47 ms |
 
 ## Installing as a screensaver
 

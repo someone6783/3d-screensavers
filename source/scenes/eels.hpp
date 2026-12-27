@@ -971,7 +971,7 @@ public:
         glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,288);
         glDisable(GL_BLEND);glDepthMask(GL_TRUE);
         GPU_MARK("water");
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.0f,3.7f,night);

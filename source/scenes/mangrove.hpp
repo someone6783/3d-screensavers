@@ -610,7 +610,7 @@ public:
         kit.draw(false);
         water.drawBackground(pipe);
         water.drawParticles(pipe,2800);
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         Grade g;
         g.exposure=exposure(1.17f,4.28f,night);
         g.bloom=lerpf(.065f,.108f,night);

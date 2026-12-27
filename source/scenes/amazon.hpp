@@ -971,7 +971,7 @@ public:
         water.drawBackground(pipe);
         water.drawParticles(pipe,3420);
         GPU_MARK("surface");
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.16f,6.4f,night);

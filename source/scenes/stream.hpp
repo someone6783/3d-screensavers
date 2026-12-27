@@ -987,7 +987,7 @@ public:
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
         GPU_MARK("particles");
-        pipe.volume(water.volume);
+        water.drawShafts(pipe,shadow);
         GPU_MARK("shafts");
         Grade g;
         g.exposure=exposure(1.f,4.3f,night);
