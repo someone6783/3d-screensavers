@@ -17,12 +17,30 @@ uniform vec4 bones[34];
 uniform vec4 location;
 uniform vec4 variation;
 
+#ifdef PONDSIDE
+// Standing at the near edge and looking across. Water bends the view, so
+// everything under it appears shallower than it is.
+vec3 viewer() {return vec3(lens.x*2.,1.34+lens.y,-1.);}
+vec4 project(vec3 p) {
+    p.z*=p.z>0.?.70:1.;
+    vec3 d=p-viewer();
+    // 36 degrees down, 28 from top to bottom. The long lens keeps the fish
+    // at the near edge from slipping out at the sides.
+    float far=-.8090*d.y+.5878*d.z, up=-.5878*d.y-.8090*d.z;
+    return vec4(4.0108*d.x/aspect,4.0108*up,(4.5*far-4.)/3.5,far);
+}
+vec3 toEye(vec3 p) {return normalize(viewer()-p);}
+const float slant=1.05;     // light crosses more water on its way to the eye
+#else
+vec3 toEye(vec3 p) {return vec3(0.,0.,-1.);}
+const float slant=1.;
 vec4 project(vec3 p) {
     // Looking straight down. The surface fills the screen exactly, and what
     // lies deeper recedes from it.
     vec2 q=(p.xy+lens*p.z)/(1.+.15*p.z);
     return vec4(2.*q.x/aspect,-2.*q.y,1.45*p.z-.52,1.);
 }
+#endif
 // Where sunlight reaching this point came through the surface.
 const vec3 sun=vec3(-.134,-.188,-.973);
 vec2 entry(vec3 p) {return p.xy-p.z*sun.xy/sun.z;}
@@ -49,6 +67,20 @@ void main(){
     gl_Position=vec4(tex*vec2(2.,-2.)+vec2(-1.,1.),project(vec3(0.)).z,1.);
 }
 )glsl";
+#ifdef PONDSIDE
+// Seen at an angle, the surface is a triangle that covers the whole pond.
+constexpr auto surfaceVS=R"glsl(
+out vec2 tex;
+void main(){
+    tex=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+    vec2 p=vec2((tex.x-.5)*2.8*max(aspect,1.),tex.y*1.5-.86);
+    tex=p/vec2(aspect,1.)+.5;
+    gl_Position=project(vec3(p,0.));
+}
+)glsl";
+#else
+constexpr auto surfaceVS=fullVS;
+#endif
 // Reading the mineral volume twice for every pixel of the bottom is slow.
 // Lay one square screen height of it out flat, once: how far the gravel shows,
 // its broad tone, and the fine grain.
@@ -112,7 +144,7 @@ void main() {
         leafy=1.;
         float t=lit.w, across=lit.z*2.-1.;
         c*=kind==2?vec3(.36,.44,.30)+vec3(.62,.92,.50)*t:vec3(.72+.35*t-.22*(1.-smoothstep(.0,.35,abs(across))));
-        if(n.z>0.) n=-n;
+        if(dot(n,toEye(world))<0.) n=-n;
     }
     vec2 through=entry(world);
     vec3 ripple=wave(through*1.18);
@@ -133,16 +165,19 @@ void main() {
     float sky=lit.y*(.55+.45*max(0.,-n.z))*(1.-below*min(.75,cover.g*.6+cover.r*.60));
     vec3 day=c*(vec3(1.62,1.50,1.24)*(direct*focus+wrap)+vec3(.40,.52,.56)*sky);
     // Wet stone and leaves shine.
-    float gloss=pow(max(0.,dot(n,normalize(sun+vec3(0,0,-1)))),mix(26.,60.,wet));
+    float gloss=pow(max(0.,dot(n,normalize(sun+toEye(world)))),mix(26.,60.,wet));
     day+=vec3(.95,.97,.90)*gloss*lit.x*(.05+.32*wet*(1.-below))*(1.-below*.9);
     vec3 dark=c*(vec3(.17,.27,.43)*(direct*mix(1.,focus,.5)+wrap*.7)+vec3(.045,.085,.14)*sky);
     dark+=vec3(.20,.30,.42)*gloss*lit.x*(.03+.20*wet)*(1.-below);
     vec3 l=mix(day,dark,night);
-    float z=clamp(world.z,0.,1.4);
+    float z=clamp(world.z,0.,1.4)*slant;
     vec3 water=mix(vec3(.001,.026,.031),vec3(.0005,.007,.018),night);
     l=mix(l,mix(water,l,exp(-z*vec3(3.5,1.70,1.62))),below);
     // The film of water climbing the stone catches the light.
     float line=exp(-pow(abs(w)/.0024,2.))*(1.-leafy);
+#ifdef PONDSIDE
+    line=exp(-pow(abs(w)/.0013,2.))*(1.-leafy)*(.15+.45*smoothstep(.35,.7,texture(mineral,world*9.).g));
+#endif
     l+=mix(vec3(.24,.33,.33),vec3(.05,.10,.15),night)*line*(.35+.65*lit.y);
     l=l/(1.+.30*max(l.r,max(l.g,l.b)));
     pixel=vec4(pow(l*1.12,vec3(1./2.05)),1.);
@@ -290,8 +325,8 @@ void main() {
         vec4 extra=textureLod(pigment,safe,1.);
         tint=mix(extra.rgb/max(.12,extra.a),tint,smoothstep(.18,.68,sampleColor.a));
     }
-    vec3 n=normalize(N);
-    if(n.z>0.) n=-n;
+    vec3 n=normalize(N), eye=toEye(world);
+    if(dot(n,eye)<0.) n=-n;
 #ifdef ULTRA
     float pearl=0.;
     if(part==0) {
@@ -313,7 +348,7 @@ void main() {
         a*=.92+.08*rib;
     }
 #endif
-    vec3 h=normalize(sun+vec3(0,0,-1));
+    vec3 h=normalize(sun+eye);
     vec3 w=wave(world.xy*1.27);
     float lit=max(0.,dot(n,sun));
     float spec=pow(max(0.,dot(n,h)),44.);
@@ -330,7 +365,7 @@ void main() {
         c+=vec3(.8,.95,1.)*shine;
     }
 #endif
-    float z=clamp(world.z,0.,.58);
+    float z=clamp(world.z,0.,.58)*slant;
     vec3 water=vec3(.009,.172,.163);
     c=mix(water,c,exp2(-z*vec3(1.54,1.09,.97)));
     vec3 moon=c*vec3(.32,.409,.515)+vec3(.0,.021,.034)*(.32+.67*lit);
@@ -382,8 +417,8 @@ void main() {
         pixel=vec4(0.,.004,.003,1.)*a;
         return;
     }
-    vec3 n=normalize(N);
-    if(n.z>0.) n=-n;
+    vec3 n=normalize(N), eye=toEye(world);
+    if(dot(n,eye)<0.) n=-n;
     vec3 c, through;
     float gloss=.0, shine=30.;
     vec4 a=texture(mineral,vec3(world.xy*7.,phase)), f=texture(mineral,vec3(world.xy*31.,phase*2.));
@@ -419,13 +454,17 @@ void main() {
     }
     float d=dot(n,sun);
     float light=max(0.,d);
-    vec3 h=normalize(sun+vec3(0,0,-1));
+    vec3 h=normalize(sun+eye);
     float spec=pow(max(0.,dot(n,h)),shine)*gloss;
     // Petals shade one another towards the middle of the blossom.
     float room=kind<3?1.:kind==6?.9:mix(.50,1.,smoothstep(.0,.55,uv.y));
     vec3 day=(c*(vec3(1.62,1.50,1.24)*light+vec3(.40,.52,.56)*(.5-.5*n.z))+through*1.6)*room+vec3(.95,1.,.92)*spec*1.7;
     vec3 dark=(c*(vec3(.19,.30,.48)*light+vec3(.050,.092,.15)*(.5-.5*n.z))+through*vec3(.14,.22,.34))*room+vec3(.20,.32,.46)*spec;
     vec3 l=mix(day,dark,night);
+#ifdef PONDSIDE
+    // From the side the hollow of each petal shows, darker than its rim.
+    if(kind>2 && kind<6) l*=.40+.30*light*light+.16*smoothstep(.2,1.,uv.y)-.10*(1.-abs(uv.x));
+#endif
     l=l/(1.+.30*max(l.r,max(l.g,l.b)));
     pixel=vec4(pow(l*1.12,vec3(1./2.05)),1.);
 }
@@ -442,6 +481,34 @@ void main(){
     vec3 a=texture(waves,q*.91+drift.xy).rgb;
     vec3 b=texture(waves,q.yx*1.37+drift.zw+.10*a.xy).grb;
     vec2 shift=a.xy+b.xy-1.;
+#ifdef PONDSIDE
+    {
+    // The mirrored ray leaves for the canopy, or meets the far bank first.
+    vec3 world=vec3(p,0.), eye=toEye(world);
+    vec3 n=normalize(vec3(shift*vec2(.10,.17),-1.));
+    vec3 r=reflect(-eye,n);
+    float fresnel=.02+.98*pow(1.-max(0.,dot(n,eye)),5.);
+    float reach=(p.y+.56)/max(.05,-r.y), height=reach*-r.z;
+    vec2 at=vec2(p.x+r.x*reach,height);
+    vec4 leaves=texture(mineral,vec3(at*vec2(3.1,2.3),.4));
+    float bank=1.-smoothstep(.16,.34,height+.16*(leaves.r-.5));
+    vec2 up=r.xy/max(.2,-r.z);
+    float open=texture(sky,vec2(.5,.45)+up*vec2(.16,.30)+p*vec2(.12/aspect,.10)).r;
+    vec3 heaven=mix(vec3(.50,.70,.80),vec3(.055,.105,.19),night)*(.16+1.25*open);
+    vec3 green=mix(vec3(.050,.082,.030),vec3(.006,.013,.019),night)*(.35+1.3*leaves.g);
+    // Boulders stand along the water, so their grey comes first.
+    float stones=(1.-smoothstep(.045,.10,height+.05*(leaves.b-.5)))*smoothstep(.30,.42,texture(mineral,vec3(at.x*1.7,.3,.8)).r);
+    green=mix(green,mix(vec3(.21,.21,.18),vec3(.026,.036,.052),night)*(.6+.7*leaves.r),stones);
+    vec3 seen=mix(heaven,green*2.2,bank);
+    float f=clamp(.05+fresnel*3.,0.,.75);
+    // Small facets that point the sun at the viewer.
+    vec2 fine=texture(waves,p*vec2(4.7,6.1)+drift.zw*3.).xy+texture(waves,p.yx*vec2(7.3,5.2)-drift.xy*2.).yx-1.;
+    float spark=pow(max(0.,dot(normalize(vec3(shift*.34+fine*.62,-1.)),normalize(sun+eye))),900.);
+    vec3 glitter=mix(vec3(1.,.96,.84),vec3(.30,.42,.56),night)*spark*(1.-bank)*.30;
+    pixel=vec4(seen*f+glitter,f);
+    return;
+    }
+#endif
     vec2 coord=vec2(tex.x,tex.y)+shift*vec2(.022,.056);
     vec3 c=texture(sky,coord).rgb;
     float intensity=1.-smoothstep(.0,.55,abs(coord.y-.098));

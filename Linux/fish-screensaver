@@ -35,6 +35,7 @@ SAVED = os.path.join(os.path.dirname(CONFIG), 'brightness-before.json')
 SCENES = [
     ('FishTank', 'Fish Tank'),
     ('KoiPond', 'Koi Pond'),
+    ('Pondside', 'Pondside'),
     ('Reef3D', 'Reef 3D'),
     ('OpenOcean', 'Open Ocean'),
     ('KelpForest', 'Kelp Forest'),

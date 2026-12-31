@@ -29,7 +29,7 @@ build/test: $(COMMON) $(FLAT)
 	$(CXX) $(FLAGS) -DREEF_TEST main.cpp assets.S -o $@ $(LIBS)
 
 clean:
-	rm -f build/light build/light.bin build/test build/test3d build/testtank build/testpond \
+	rm -f build/light build/light.bin build/test build/test3d build/testtank build/testpond build/testpondside \
 	      build/testocean build/testkelp build/testabyss build/teststream \
 	      build/testwreck build/testmanta build/testmangrove \
 	      build/testamazon build/testseamount build/testcenote build/testeels build/testice \
@@ -54,7 +54,7 @@ build/testtank: $(TANK)
 POND = main.cpp gl.hpp pace.hpp quality.hpp 3d/mesh.hpp 3d/material.hpp 3d/swim.hpp 3d/fishdetail.hpp $(wildcard pond/*.hpp) pond/assets.S art/koi.png build/light.bin
 POND_FLAGS = $(FLAGS) -DREEF_3D -DKOI_POND
 
-pond: ../KoiPond ../KoiPond-Night
+pond: ../KoiPond ../KoiPond-Night ../Pondside ../Pondside-Night
 
 ../KoiPond: $(POND)
 	$(CXX) $(POND_FLAGS) -s main.cpp pond/assets.S -o $@ $(LIBS)
@@ -64,6 +64,16 @@ pond: ../KoiPond ../KoiPond-Night
 
 build/testpond: $(POND)
 	$(CXX) $(POND_FLAGS) -DREEF_TEST main.cpp pond/assets.S -o $@ $(LIBS)
+
+# The same pond, looking across it from the near edge.
+../Pondside: $(POND)
+	$(CXX) $(POND_FLAGS) -DPONDSIDE -s main.cpp pond/assets.S -o $@ $(LIBS)
+
+../Pondside-Night: $(POND)
+	$(CXX) $(POND_FLAGS) -DPONDSIDE -DREEF_NIGHT -s main.cpp pond/assets.S -o $@ $(LIBS)
+
+build/testpondside: $(POND)
+	$(CXX) $(POND_FLAGS) -DPONDSIDE -DREEF_TEST main.cpp pond/assets.S -o $@ $(LIBS)
 
 # Procedural scenes. Each has its main header in scenes/ and needs no artwork.
 # Fish modelled from photographs; models/bake.py makes these.
@@ -130,6 +140,7 @@ endef
 
 $(eval $(call winsaver,FishTank,Fish Tank,-DFISH_TANK,assets.S,$(DEPTH) $(wildcard tank/*.hpp) species.hpp art/freshwater.png))
 $(eval $(call winsaver,KoiPond,Koi Pond,-DKOI_POND,pond/assets.S,$(wildcard pond/*.hpp) 3d/material.hpp 3d/swim.hpp 3d/fishdetail.hpp art/koi.png))
+$(eval $(call winsaver,Pondside,Pondside,-DKOI_POND -DPONDSIDE,pond/assets.S,$(wildcard pond/*.hpp) 3d/material.hpp 3d/swim.hpp 3d/fishdetail.hpp art/koi.png))
 $(eval $(call winsaver,Reef3D,Reef 3D,,assets.S,$(DEPTH) species.hpp art/fish.png))
 $(eval $(call winsaver,OpenOcean,Open Ocean,-DSCENE_FILE='"scenes/ocean.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/ocean.hpp))
 $(eval $(call winsaver,KelpForest,Kelp Forest,-DSCENE_FILE='"scenes/kelp.hpp"',scenes/assets.S,$(WIN_PROCEDURAL) scenes/kelp.hpp))

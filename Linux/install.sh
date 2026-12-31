@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the twenty fish screensavers for the current user. Needs no root
+# Installs the twenty-one fish screensavers for the current user. Needs no root
 # access and changes no system settings. ./uninstall.sh removes everything.
 #
 #   Cinnamon      The fish appear whenever the Cinnamon screensaver starts.
@@ -18,6 +18,7 @@ themes=$data/applications/screensavers
 # file name | name in the screensaver lists | description
 scenes="FishTank|Fish Tank|A planted freshwater aquarium with driftwood, air stones and six species of fish
 KoiPond|Koi Pond|An overhead garden pond with koi, lily pads, blossoms and ripples
+Pondside|Pondside|Koi seen from the edge of a garden pond, with a planted rock bank behind
 Reef3D|Reef 3D|A tropical coral reef with a visiting submarine
 OpenOcean|Open Ocean|A sardine bait ball under attack from tuna and sailfish
 KelpForest|Kelp Forest|A Californian kelp forest with garibaldi, sheephead, bass, señoritas and jacks

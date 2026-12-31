@@ -20,6 +20,11 @@ struct Soil {
 struct Bed:Mesh<Soil> {
     enum Kind {Silt,Stone,Moss,Blade,Weed};
     static constexpr V sun={-.134f,-.188f,-.973f}; // towards the sun
+#ifdef PONDSIDE
+    static constexpr float back=-1.18f, wide=1.36f; // the far shore rises past the water
+#else
+    static constexpr float back=-.61f, wide=1.22f;
+#endif
     float aspect,bank;
     unsigned seed=40417;
     Batch floor{},growth{};
@@ -44,7 +49,14 @@ struct Bed:Mesh<Soil> {
             float r=sqrtf(dx*dx+dy*dy)*(1+.07f*sinf(a*5+side)+.04f*sinf(a*11));
             best=std::max(best,1-r/bank);
         }
+#ifdef PONDSIDE
+        best=std::max(best,(shoreline(x)-y)*2.6f);
+#endif
         return best;
+    }
+    // Where the far bank meets the water, just behind the fish.
+    static float shoreline(float x) {
+        return -.535f-.022f*sinf(x*4.7f+1)-.012f*sinf(x*11.3f);
     }
     float depth(float x,float y) const {
         float t=inland(x,y);
@@ -127,13 +139,16 @@ struct Bed:Mesh<Soil> {
         }
     }
     void build() {
-        const float reach=1.22f;
+        const float reach=wide;
         const int rows=112, cols=std::max(96,int(rows*aspect*.92f));
         for(int i=0;i<=rows;++i) for(int j=0;j<=cols;++j) {
             cell(i,j,rows,cols);
-            float x=(float(j)/cols-.5f)*aspect*reach, y=(float(i)/rows-.5f)*reach;
+            float x=(float(j)/cols-.5f)*aspect*reach, y=back+(.61f-back)*i/rows;
             float t=inland(x,y);
             V c=mix({.21f,.195f,.135f},{.11f,.085f,.05f},ease(t*3));
+#ifdef PONDSIDE
+            c=mix(c,{.022f,.030f,.012f},ease((shoreline(x)-y)*14)); // leaf litter in the shade
+#endif
             add({x,y,depth(x,y)},slope(x,y),c,Silt);
         }
         floor={0,int(indices.size())};
@@ -184,6 +199,9 @@ struct Bed:Mesh<Soil> {
                 }
             }
         }
+#ifdef PONDSIDE
+        farBank(tint);
+#endif
         // Stones scattered over the bottom, and beds of weed.
         const int loose=int(150*aspect);
         for(int i=0;i<loose;++i) {
@@ -210,6 +228,44 @@ struct Bed:Mesh<Soil> {
         growth={floor.count,int(indices.size())-floor.count};
         illuminate();
     }
+#ifdef PONDSIDE
+    // Boulders at the water's edge, then ferns, sedge and tall flag leaves.
+    template<class Tint> void farBank(Tint tint) {
+        const float half=.68f*aspect;
+        for(float x=-half;x<half;) {
+            float s=rnd(.045f,.125f), y=shoreline(x)-s*rnd(.25f,.7f);
+            const float phase=rnd(0,tau);
+            stone({x,y,s*rnd(.05f,.35f)},{s*rnd(1.f,1.35f),s*rnd(.75f,1.f),s*rnd(.65f,.95f)},tint(),24,[&](V q,V n) {
+                float patch=.5f+.5f*sinf(q.x*19+phase)*cosf(q.y*17-phase)+.35f*sinf(q.x*47+q.y*39);
+                float cover=ease((-q.z-.010f)*18)*ease((-n.z-.30f)*2.6f)*ease((patch-.30f)*2.6f);
+                if(cover>.02f) moss(q,n,cover*4.5f);
+            });
+            x+=s*rnd(1.15f,1.9f);
+        }
+        for(int i=0;i<int(95*aspect);++i) {
+            float x=rnd(-half,half), y=shoreline(x)+rnd(-.05f,.10f), s=rnd(.010f,.034f);
+            stone({x,y,depth(x,y)-s*.15f},{s*rnd(.9f,1.5f),s*rnd(.7f,1.1f),s*rnd(.5f,.85f)},tint(),7);
+        }
+        // Low growth hides the soil between the taller clumps.
+        for(int i=0;i<int(1150*aspect);++i) {
+            float x=rnd(-half,half), y=shoreline(x)-.05f-.57f*powf(rnd(),1.4f), w=rnd(0,tau);
+            V p={x,y,std::min(-.015f,depth(x,y))}, tone=mix({.016f,.044f,.012f},{.050f,.088f,.018f},rnd());
+            for(int k=0;k<6;++k) leaf(p,{cosf(w+k*1.05f),sinf(w+k*1.05f),0},rnd(.035f,.085f),rnd(.0035f,.0075f),.75f,tone*.45f,tone*1.5f,Blade,4);
+        }
+        for(int k=0;k<int(20*aspect);++k) {
+            float x=rnd(-half,half), y=shoreline(x)-rnd(.05f,.52f);
+            V p={x,y,std::min(-.02f,depth(x,y))};
+            const int kind=k%3;
+            V tone=mix({.022f,.060f,.015f},{.060f,.100f,.020f},rnd());
+            for(int i=0;i<(kind==1?15:28);++i) {
+                float w=rnd(0,tau);
+                V dir=unit(V{cosf(w),sinf(w)+.45f,0}), q=p+V{rnd(-.02f,.02f),rnd(-.02f,.02f),0};
+                if(kind==1) leaf(q,dir,rnd(.13f,.25f),.0058f,1.55f,tone*.55f,tone*1.7f,Blade,9);
+                else leaf(q,dir,rnd(.12f,.24f),.0026f,.85f,tone*.6f,mix(tone*1.9f,{.17f,.15f,.05f},rnd()*.5f),Blade,8);
+            }
+        }
+    }
+#endif
     // Leave out what never shows: whatever lies outside the screen for any
     // drift of the viewer, the buried parts of stones, and empty triangles at
     // the tips of leaves.
@@ -221,6 +277,16 @@ struct Bed:Mesh<Soil> {
             V p=v.p;
             float room=1+.15f*p.z, slack=.036f*fabsf(p.z)+.022f;
             float x=.5f*aspect*room+slack, y=.5f*room+slack;
+#ifdef PONDSIDE
+            // The same view as project() in shaders.hpp, with room to drift.
+            float dy=p.y-1.34f, dz=std::min(p.z,p.z*.70f)+1;
+            float far=-.8090f*dy+.5878f*dz, up=-.5878f*dy-.8090f*dz;
+            x=far*.2494f*aspect+.09f;
+            float rise=far*.2494f+.045f;
+            mask.push_back((p.x<-x?1:p.x>x?2:0) | (up<-rise?4:up>rise?8:0) |
+                           (v.kind==Stone && p.z>depth(p.x,p.y)+.012f?16:0));
+            continue;
+#endif
             mask.push_back((p.x<-x?1:p.x>x?2:0) | (p.y<-y?4:p.y>y?8:0) |
                            (v.kind==Stone && p.z>depth(p.x,p.y)+.012f?16:0));
         }
@@ -249,11 +315,11 @@ struct Bed:Mesh<Soil> {
     // Sunlight and open sky for each vertex, from a map of the highest solid
     // thing over each spot.
     void illuminate() {
-        const float pitch=.0055f, reach=1.24f;
-        const int w=int(aspect*reach/pitch)+2, h=int(reach/pitch)+2;
+        const float pitch=.0055f, reach=wide+.02f;
+        const int w=int(aspect*reach/pitch)+2, h=int((reach*.5f-back+.01f)/pitch)+2;
         std::vector<float> top(w*h,1.2f);
         auto X=[&](float x) {return (x+aspect*reach*.5f)/pitch;};
-        auto Y=[&](float y) {return (y+reach*.5f)/pitch;};
+        auto Y=[&](float y) {return (y-back+.01f)/pitch;};
         for(size_t i=0;i<indices.size();i+=3) {
             const Soil &a=vertices[indices[i]],&b=vertices[indices[i+1]],&c=vertices[indices[i+2]];
             if(a.kind>Stone) continue;

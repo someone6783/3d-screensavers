@@ -124,7 +124,7 @@ struct Carp {
     float heading=0,size=0,home=0,depth=0;
     int pattern=0;
     float speed=.083f,rate=0,phase=0,effort=.8f,fin=0,brake=0;
-    float beat=0,power=.8f;
+    float beat=0,power=.8f,turning=0;
     float visit=0,glide=0,pause=0,rise=0,tilt=0;
     unsigned seed=0;
     std::array<float,5> trail{};
@@ -140,6 +140,7 @@ struct Pond {
     std::vector<V> pads;
     double simulated=0,nextFeed=1.3;
     unsigned event=0;
+    int resting=-1;
     struct Ripple {V p{};double start=-100.;};
     std::array<Ripple,12> circles{};
 
@@ -206,6 +207,15 @@ struct Pond {
         }
         return false;
     }
+    bool approachingPad(V head,V dir,float reach) const {
+        for(V pad:pads) {
+            V d=pad-head;
+            d.z=0;
+            d=d-dir*std::clamp(dot(d,dir),0.f,reach);
+            if(dot(d,d)<pad.z*pad.z) return true;
+        }
+        return false;
+    }
     void destination(Carp& f) const {
         // Inspect the underside of a nearby pad, then return to the pool.
         bool shelter=!pads.empty() && f.random()<.45f;
@@ -224,6 +234,21 @@ struct Pond {
         f.goal.z=0;
         f.depth=shelter?.29f+.085f*f.random():.13f+.28f*f.random();
         f.visit=7+f.random()*10;
+    }
+
+    bool roomToRest(int i) const {
+        const Carp& f=last[i];
+        V centre=f.p-f.direction()*(.2f*f.size);
+        if(shore(centre).gap<.56f*f.size) return false;
+        // Leave the next couple of seconds of each neighbour's path clear.
+        for(int j=0;j<count;++j) if(j!=i) {
+            const Carp& g=last[j];
+            V d=centre-g.p,dir=g.direction();
+            d.z=0;
+            float along=std::clamp(dot(d,dir),-.4f*g.size,.28f*g.size+2*g.speed);
+            if(length(d-dir*along)<.42f*(f.size+g.size)) return false;
+        }
+        return true;
     }
 
     void advance() {
@@ -247,52 +272,94 @@ struct Pond {
             V dir=f.direction(),side={-dir.y,dir.x,0};
             V head=f.p+dir*(.28f*f.size);
             f.pause-=step;
-            f.visit-=step;
+            if(resting==i && (f.pause<=0 || f.rise>0)) {
+                resting=-1;
+                f.pause=f.visit=0;
+            }
+            if(resting!=i) f.visit-=step;
             V to=f.goal-head; to.z=0;
-            if(f.visit<0 || length(to)<.095f) {
-                if(f.visit>0 && f.random()<.64f) f.pause=.95f+2*f.random();
-                destination(f);
+            if(resting!=i && (f.visit<0 || length(to)<.095f)) {
+                if(f.visit>0 && f.random()<.64f) {
+                    f.pause=.95f+2*f.random();
+                    if(resting<0 && f.rise<=0 && noise(f.seed+731)<.05f && roomToRest(i)) {
+                        resting=i;
+                        f.pause=12+23*f.random();
+                    }
+                }
+                if(resting!=i) destination(f);
                 to=f.goal-head; to.z=0;
             }
             V desired=unit(to)+dir*.61f;
-            float slow=0,targetDepth=f.depth;
+            float slow=0,targetDepth=f.depth,split=0;
+            bool approached=false;
             for(int j=0;j<count;++j) if(i!=j) {
                 const Carp& g=last[j];
-                V d=g.p-g.direction()*(g.size*.14f)-head;
+                V other=g.direction();
+                V d=g.p-other*(g.size*.14f)-head;
                 float vertical=d.z;d.z=0;
                 float span=.5f*(f.size+g.size);
                 float near=ease(1.44f-length(d)/span);
+                // Start diving before a fast crossing reaches the snout.
+                V closing=dir*f.speed-other*g.speed;
+                V centres=d+dir*(.42f*f.size);
+                float ahead=ease(1.38f-length(centres-closing*.65f)/span);
+                float close=ease(1.32f-length(centres)/span);
                 // Split vertically on converging paths. Once there is
                 // enough vertical water between the fish they can cross.
                 float sign=std::copysign(1.f,vertical);
-                targetDepth-=sign*near*span*.49f;
+                targetDepth-=sign*std::max(near,ahead)*span*.45f;
+                // Keep depth separation through the crossing, even at the floor.
+                split-=sign*close*ease(1.65f-fabsf(vertical)/(.24f*span));
                 float threat=near*ease(1.38f-fabsf(vertical)/(.47f*span));
                 desired=desired-unit(d)*(1.94f*threat);
                 slow=std::max(slow,threat);
+                // A resting fish can be approached from behind too.
+                if(resting==i && fabsf(vertical)<.35f*span) {
+                    V nose=g.p+other*(.28f*g.size);
+                    V gap=nose-f.p+dir*(.2f*f.size);
+                    gap.z=0;
+                    if(length(gap)<.78f*span) approached=true;
+                }
             }
             Edge wall=shore(head+dir*(f.speed*1.6f+.08f*f.size));
             float urgency=ease(1.15f-wall.gap/(.48f*f.size));
             desired=desired+wall.normal*(3.45f*urgency);
             float angle=atan2f(dot(side,desired),dot(dir,desired));
-            if(fabsf(angle)>2.48f && fabsf(f.rate)>.1f) angle=std::copysign(fabsf(angle),f.rate);
-            float turn=std::clamp(angle*1.32f,-1.16f,1.16f);
+            // At a corner the nearest bank can alternate. Finish turning away.
+            float reverse=urgency>.85f?1.55f:2.48f;
+            if(fabsf(angle)>reverse && fabsf(f.rate)>.1f) angle=std::copysign(fabsf(angle),f.rate);
+            if(resting==i && (approached || slow>.32f || urgency>.54f)) {
+                resting=-1;
+                f.pause=f.visit=0;
+            }
+            // Slow fish scull in place unless they need to dodge.
+            float danger=ease(1.6f*(std::max(urgency,slow)-.1f));
+            float authority=std::max(ease((f.speed/f.size-.08f)/.16f),danger);
+            float limitTurn=.22f+.94f*authority;
+            float turn=std::clamp(angle*1.32f,-limitTurn,limitTurn);
+            if(resting==i) turn=.055f*sinf(f.fin*.0625f);
             f.rate+=step*3.85f*(turn-f.rate);
             f.heading+=step*f.rate;
+            f.turning+=.23f*(fabsf(f.rate)-f.turning);
             f.glide-=step;
             if(f.glide<0) f.glide=3.25f+f.random()*3.15f;
             bool coast=f.glide<2.19f;
-            float drive=coast?.47f:1.23f;
+            float drive=coast?.47f:1.32f;
             if(f.pause>0 || f.rise>1.22f) drive=.12f;
-            float cruise=.265f+.089f*noise(i+33);
+            if(resting==i) drive=.04f;
+            float cruise=.32f+.12f*noise(i+33);
             float target=f.size*cruise*drive*(1-.61f*slow)*(1-.52f*urgency);
             f.speed+=step*(target>f.speed?1.81f:coast?.87f:1.56f)*(target-f.speed);
             f.p=f.p+f.direction()*(f.speed*step);
 
             float up=ease((3.7f-f.rise)/1.75f)*ease(f.rise/1.26f);
             f.tilt=.47f*up;
-            if(covered(head)) targetDepth=std::max(targetDepth,.22f);
+            // Allow time to dive before the nose slips under a lily.
+            if(approachingPad(head,dir,1.35f*f.speed))
+                targetDepth=std::max(targetDepth,.28f);
             targetDepth=std::clamp(targetDepth,.11f,.46f);
             float surface=.20f*f.size+.004f;
+            targetDepth=std::clamp(targetDepth+split*f.size,.11f,.46f);
             targetDepth+=(surface-targetDepth)*up;
             float limit=.44f*f.size*step;
             f.p.z+=std::clamp((targetDepth-f.p.z)*step*(1.3f+up*3),-limit,limit);
@@ -335,6 +402,8 @@ struct Pond {
             f.tilt=interp(a.tilt,b.tilt);
             f.brake=interp(a.brake,b.brake);
             for(int k=0;k<5;++k) f.trail[k]=interp(a.trail[k],b.trail[k]);
+            f.speed=interp(a.speed,b.speed);
+            f.turning=interp(a.turning,b.turning);
             f.rate=interp(a.rate,b.rate);
             f.phase=interp(a.beat,b.beat);
             f.effort=interp(a.power,b.power);
@@ -348,15 +417,20 @@ struct Pond {
     std::array<Bone,34> spine(int i) const {return spine(display[i]);}
     static std::array<Bone,34> spine(const Carp& f,bool swimming=true) {
         if(swimming) {
-            return Swim::curve(9,f.p.x,f.p.y,f.trail[0]+pi,f.size,f.phase,f.effort,f.fin,1.055f,[&](float t) {
+            // Let the tail beat freely on straight runs and ease off in a turn.
+            float flex=.16f+.94f*ease((f.speed/f.size-.05f)/.17f);
+            float turn=f.turning;
+            flex*=.2f+.8f*turn;
+            float stroke=f.effort*(1-.8f*ease(1.4f*turn));
+            return Swim::curve(9,f.p.x,f.p.y,f.trail[0]+pi,f.size,f.phase,stroke,f.fin,1.055f,[&](float t) {
                 float u=std::clamp((t*32-9)/6,0.f,4.f);
                 int k=std::min(int(u),3);
                 float trail=f.trail[k]+(u-k)*(f.trail[k+1]-f.trail[k])-f.trail[0];
-                float lead=(.28125f-t)*f.rate;
+                float lead=std::min(0.f,.28125f-t)*f.rate;
                 float kick=(f.trail[0]-f.trail[1]-.30f*f.rate)*t*t*t;
-                // Roll out of a turn from the shoulders. The trailing
-                // fin holds the old heading for the last part of the beat.
-                return std::clamp(.69f*trail+1.31f*lead+kick,-1.76f,1.76f);
+                // Keep the shoulders straight and soften tight turns at the tail.
+                float bend=(.55f*trail+lead+kick)*flex;
+                return bend/sqrtf(1+1.25f*bend*bend);
             });
         }
         std::array<Bone,34> out{};

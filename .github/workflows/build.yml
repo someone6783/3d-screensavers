@@ -35,7 +35,7 @@ jobs:
         run: |
           dir=3d-screensavers-linux
           mkdir "$dir"
-          for scene in FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream Shipwreck MantaReef Mangrove FloodedForest Seamount Cenote GardenEels UnderIce CichlidLake SeagrassMeadow SunkenCity CoralWall Jetty; do
+          for scene in FishTank KoiPond Pondside Reef3D OpenOcean KelpForest DeepSea TroutStream Shipwreck MantaReef Mangrove FloodedForest Seamount Cenote GardenEels UnderIce CichlidLake SeagrassMeadow SunkenCity CoralWall Jetty; do
             cp "$scene" "$scene-Night" "$dir/"
           done
           cp -r Linux README.md CREDITS.md LICENSE.md "$dir/"
@@ -72,7 +72,7 @@ jobs:
         run: |
           dir=3d-screensavers-windows
           mkdir -p "$dir/Windows"
-          for scene in FishTank KoiPond Reef3D OpenOcean KelpForest DeepSea TroutStream Shipwreck MantaReef Mangrove FloodedForest Seamount Cenote GardenEels UnderIce CichlidLake SeagrassMeadow SunkenCity CoralWall Jetty; do
+          for scene in FishTank KoiPond Pondside Reef3D OpenOcean KelpForest DeepSea TroutStream Shipwreck MantaReef Mangrove FloodedForest Seamount Cenote GardenEels UnderIce CichlidLake SeagrassMeadow SunkenCity CoralWall Jetty; do
             cp "Windows/$scene.scr" "$dir/Windows/"
           done
           cp Windows/*.cmd "$dir/Windows/"

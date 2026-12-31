@@ -21,7 +21,11 @@
 constexpr char appName[]=SCENE_NAME;
 #elif defined(KOI_POND)
 #include "pond/scene.hpp"
+#ifdef PONDSIDE
+constexpr char appName[]="Pondside";
+#else
 constexpr char appName[]="Koi Pond";
+#endif
 #elif defined(REEF_3D)
 #include "3d/scene.hpp"
 #ifdef FISH_TANK

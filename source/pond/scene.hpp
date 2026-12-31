@@ -19,6 +19,9 @@ struct Pass {
     void build(const char *vs,const char *fs,float aspect) {
         auto code=[](const char *src){
             std::string head=pondGLSL;
+#ifdef PONDSIDE
+            head.insert(head.find('\n')+1,"#define PONDSIDE\n");
+#endif
             if(quality==Ultra && (src==carpVS || src==carpFS)) {
                 head+="#define ULTRA\n";
                 if(src==carpFS) head+=fishDetail;
@@ -133,7 +136,7 @@ public:
         koiPass.build(carpVS,carpFS,a);
         lilyPass.build(lilyVS,lilyFS,a);
         ringPass.build(ringVS,ringFS,a);
-        reflections.build(fullVS,reflectionFS,a);
+        reflections.build(surfaceVS,reflectionFS,a);
         motes.build(motesVS,motesFS,a);
         pngTexture(1,fish_begin,fish_end);
         texture(2,384,384,light_begin,true);

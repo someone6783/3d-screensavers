@@ -1,6 +1,6 @@
 # 3D screensavers
 
-Twenty animated underwater scenes for Linux and Windows, drawn with OpenGL. Each comes in a day and a night version.
+Twenty-one animated underwater scenes for Linux and Windows, drawn with OpenGL. Each comes in a day and a night version.
 
 Download the Linux or Windows zip from the [latest release](../../releases/latest) and unpack it, or [build from source](#source-and-diagnostics).
 
@@ -10,6 +10,7 @@ On Linux, open any of the following executables directly from your file manager.
 | --- | --- | --- |
 | Planted freshwater aquarium with driftwood, two air stones and six fish species | `FishTank` | `FishTank-Night` |
 | Overhead garden pond with koi, lily pads, blossoms and ripples | `KoiPond` | `KoiPond-Night` |
+| The koi pond from its edge: an angled view across the water to a planted rock bank | `Pondside` | `Pondside-Night` |
 | Tropical coral reef with a visiting submarine | `Reef3D` | `Reef3D-Night` |
 | Open ocean: a sardine bait ball under attack from tuna and sailfish | `OpenOcean` | `OpenOcean-Night` |
 | Californian kelp forest with garibaldi, sheephead, kelp bass, señoritas, a giant sea bass, blacksmith and jacks | `KelpForest` | `KelpForest-Night` |
@@ -59,7 +60,7 @@ Time to draw one frame at 1920 × 1080 on a GeForce GTX 770 from 2013. A frame m
 
 ## Installing as a screensaver
 
-All twenty scenes can also be your screensaver. Installed scenes follow the clock, with day from 6 am and night from 7 pm.
+All twenty-one scenes can also be your screensaver. Installed scenes follow the clock, with day from 6 am and night from 7 pm.
 
 ### Linux Mint
 
@@ -77,18 +78,18 @@ Other screensaver programs can use the executables directly. `--root` draws in t
 
 The `Windows` folder in the Windows zip holds a `.scr` screensaver for each scene. They need 64-bit Windows and a graphics driver with OpenGL 3.3, which NVIDIA, AMD and Intel graphics from roughly the last ten years provide.
 
-- Copy the folder to the Windows PC and double-click `Install.cmd`. Windows asks for permission, since screensavers live in the System32 folder. The script copies all twenty there and opens Screen Saver Settings, where you pick one. `Uninstall.cmd` removes them.
+- Copy the folder to the Windows PC and double-click `Install.cmd`. Windows asks for permission, since screensavers live in the System32 folder. The script copies all twenty-one there and opens Screen Saver Settings, where you pick one. `Uninstall.cmd` removes them.
 - Without administrator access, right-click one `.scr` file and choose **Install** instead.
 - **Settings…** chooses the lighting (follow the clock, always day or always night), the frame rate and the quality. The choice is kept for each scene.
 - As on Linux, the scene spans every monitor and adapts when they change. Drawing stops while the monitors are off.
 
-All twenty scenes have been tested under Wine on Linux, but none has been tried on a Windows PC yet. Windows may warn that they come from an unknown publisher, because they aren't signed.
+All the scenes except Pondside have been tested under Wine on Linux, but none has been tried on a Windows PC yet. Windows may warn that they come from an unknown publisher, because they aren't signed.
 
 Rebuild them with `make -C source -j4 windows`. This needs the MinGW-w64 cross-compiler (`sudo apt install g++-mingw-w64-x86-64`). The Windows front end is [source/win32/saver.cpp](source/win32/saver.cpp); the scenes are the same as on Linux.
 
-## Fish Tank, Koi Pond and Reef 3D
+## Fish Tank, Koi Pond, Pondside and Reef 3D
 
-The plants, driftwood, stones, corals and flowers are 3D geometry generated at startup. The tank has a planted carpet, thickets and mossy wood in front of a real back wall, and the water's surface shows its rippling underside. The reef runs on into the distance until the blue hides it. The pond has a silty bottom with stones and weed, and mossy boulders and sedge on its banks. Only the skins of the fish are painted, and they are wrapped around 3D bodies.
+The plants, driftwood, stones, corals and flowers are 3D geometry generated at startup. The tank has a planted carpet, thickets and mossy wood in front of a real back wall, and the water's surface shows its rippling underside. The reef runs on into the distance until the blue hides it. The pond has a silty bottom with stones and weed, and mossy boulders and sedge on its banks. Pondside is the same pond seen from its near edge, with another bank of rocks and leaves behind it and reflections on the water. Only the skins of the fish are painted, and they are wrapped around 3D bodies.
 
 - Movement: the fish steer clear of the shape of everything planted or built around them. They visit feeding places, swim in bursts and glides, turn with their whole body and keep out of each other's way. The small ones shoal, and alarm spreads through them as a wave. Koi bend along their path, pass above and below each other, shelter under the lily pads and rise to feed.
 - Light: the fish, plants and stones cast shadows, and the moving surface makes caustics.
@@ -97,7 +98,7 @@ The plants, driftwood, stones, corals and flowers are 3D geometry generated at s
 
 In the other seventeen scenes every plant, stone, jelly and drawn fish is 3D geometry generated at startup. Each drawn fish is built from a side profile with separate fins and eyes, and its markings are painted procedurally.
 
-At the Realistic and Ultra settings, 13 of these scenes also use 39 fish [modelled from photographs](CREDITS.md) of real ones, from sardines and trout to hammerheads. Only some species have been scanned, so most stand in for a close relative, and the rest stay drawn. Flooded Forest, Cenote, Cichlid Lake and Deep Sea are drawn throughout, as are Fish Tank, Koi Pond and Reef 3D.
+At the Realistic and Ultra settings, 13 of these scenes also use 39 fish [modelled from photographs](CREDITS.md) of real ones, from sardines and trout to hammerheads. Only some species have been scanned, so most stand in for a close relative, and the rest stay drawn. Flooded Forest, Cenote, Cichlid Lake and Deep Sea are drawn throughout, as are Fish Tank, Koi Pond, Pondside and Reef 3D.
 
 - Light: sunlight through the moving surface makes caustics on the bed and shafts in the water, with shadows from the kelp, rocks and fish. Looking up shows Snell's window. In Trout Stream, the underside of the surface also mirrors the stream bed.
 - Swimming follows [published measurements](CREDITS.md#movement) of real animals. A wave grows from a fish's head to its tail, which swings a fifth of the body length, and speed comes from beating faster. The rest is copied from [film of real fish](CREDITS.md#movement): the head stays steady while the back half does the bending, no two strokes are the same size or length, and the tail drifts to one side, rests and flicks. It is kept at the lively end of what the films show, so that it reads from the side. Frightened fish curl into a C before they bolt. Wrasses, parrotfish and damsels row or fly with their pectoral fins and keep the tail for bursts. Mantas push down faster than they lift, twisting the wing tips. Turtles glide between strokes, jellies rest between pulses, and hammerheads swim tilted to one side.
@@ -119,13 +120,13 @@ The default cap is 30 frames per second. To lower the cap, open a terminal in th
 
 ## Source and diagnostics
 
-`make -C source -j4` builds every Linux scene into the top folder. `make -C source -j2 tank pond` builds just Fish Tank and Koi Pond. Building requires a C++17 compiler and X11, Xrandr, Xext, OpenGL and libpng development libraries.
+`make -C source -j4` builds every Linux scene into the top folder. `make -C source -j2 tank pond` builds just Fish Tank, Koi Pond and Pondside. Building requires a C++17 compiler and X11, Xrandr, Xext, OpenGL and libpng development libraries.
 
 Rebuild the seventeen procedural scenes with `make -C source -j4 scenes`. Each scene has its own main header in [source/scenes](source/scenes/). They share an engine, a fish builder, navigation and the water shading, and some have a second header for their models. The diagnostic builds are `build/testocean`, `build/testkelp`, `build/testabyss`, `build/teststream`, `build/testwreck`, `build/testmanta`, `build/testmangrove`, `build/testamazon`, `build/testseamount`, `build/testcenote`, `build/testeels`, `build/testice`, `build/testcichlid`, `build/testseagrass`, `build/testruins`, `build/testwall` and `build/testjetty`.
 
 In the ten newest scenes, the Shipwreck, Manta Reef and the Mangrove, `ROUTES=600` in front of a diagnostic runs its fish for 600 simulated seconds without drawing. It follows points along each body, not the wings or fins, and then reports whether any touched the scenery, jumped, stalled, left the view or, if they are large, swam into each other.
 
-Build the other three with `make -C source -j3 build/testtank build/testpond build/test3d`. All twenty diagnostics need a working X display. Use `--benchmark SECONDS` to measure GPU time at the fixed starting resolution. Add `--paced` to check frame rate and resolution changes instead. Use `--capture SECONDS FILE.png` to save a frame at a particular time.
+Build the other four with `make -C source -j4 build/testtank build/testpond build/testpondside build/test3d`. All twenty-one diagnostics need a working X display. Use `--benchmark SECONDS` to measure GPU time at the fixed starting resolution. Add `--paced` to check frame rate and resolution changes instead. Use `--capture SECONDS FILE.png` to save a frame at a particular time.
 
 ```sh
 source/build/testtank --benchmark 30
